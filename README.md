@@ -18,7 +18,7 @@ Le projet est initialise comme base de travail modulaire. Les futures fonctions 
 - `include/BancConfig.h` : configuration materielle et seuils
 - `lib/BancTestBenchApp` : orchestration globale
 - `lib/Esp32Programmer` : logique d'entree bootloader et base du futur flasher
-- `lib/ModbusRtu` : utilitaires Modbus RTU / CRC pour les tests RS485
+- `lib/ModbusLib` : bibliotheque Modbus reprise du projet tapis chauffant
 - `docs/` : documentation initiale et algorithme de programmation ESP32-C3
 
 ## Etat initial
@@ -55,4 +55,3 @@ Via le moniteur serie STM32 :
 - [docs/architecture_banc_test.md](docs/architecture_banc_test.md)
 - [docs/esp32_c3_flashing.md](docs/esp32_c3_flashing.md)
 - [docs/roadmap_feature_par_feature.md](docs/roadmap_feature_par_feature.md)
-

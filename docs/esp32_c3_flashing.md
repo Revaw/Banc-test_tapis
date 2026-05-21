@@ -11,7 +11,7 @@ Le STM32 du banc doit televerser un firmware stocke sur microSD vers l'`ESP32-C3
 - `HardwareSerial` : liaison `UART0` entre STM32 et `ESP32-C3`
 - `Esp32Programmer` : encapsulation locale du pilotage `BOOT` / `EN` et de la synchro
 - `SdFat` : lecture du binaire depuis microSD
-- `ModbusRtu` : independant du flash, pour les tests RS485
+- `ModbusLib` : independant du flash, pour les tests RS485
 
 ### Bibliotheque a integrer pour le flash complet
 
@@ -111,4 +111,3 @@ Ce binaire contient deja les segments a programmer et evite d'avoir plusieurs fi
 - https://docs.espressif.com/projects/esptool/en/release-v4/esp32/advanced-topics/serial-protocol.html
 - https://docs.espressif.com/projects/esptool/en/latest/esp32/esptool/basic-commands.html
 - https://github.com/espressif/esp-serial-flasher
-

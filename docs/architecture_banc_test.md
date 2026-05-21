@@ -56,12 +56,12 @@ Abstraction simple pour :
 - direction `DE/RE`
 - ecriture half-duplex
 
-### `ModbusRtu`
+### `ModbusLib`
 
 Utilitaires :
 
 - CRC16
-- construction de trames
+- construction de trames au meme format que le projet tapis chauffant
 - socle pour les futurs tests BMS et Modbus externe
 
 ## Sequence cible
@@ -84,4 +84,3 @@ Utilitaires :
 - etats lisibles et courts
 - mode simulation actif dans cette premiere revision
 - flash `ESP32-C3` prepare, puis complete dans une revision suivante
-

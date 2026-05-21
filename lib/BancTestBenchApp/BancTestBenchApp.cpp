@@ -8,7 +8,7 @@
 #include "BenchPowerControl.h"
 #include "BenchTypes.h"
 #include "Esp32Programmer.h"
-#include "ModbusRtu.h"
+#include "ModbusLib.h"
 #include "Rs485Port.h"
 
 namespace
@@ -314,8 +314,8 @@ private:
   bool runBmsSmokeTest()
   {
     uint8_t frame[8];
-    const size_t len = ModbusRtu::buildReadHoldingRegisters(frame, sizeof(frame), 0xD2, 0x0038, 1);
-    if (len == 0)
+    const int len = modbus_build_read_frame(frame, 1, REG_TOTAL_VOLTAGE, 1);
+    if (len <= 0)
     {
       return false;
     }
@@ -327,8 +327,8 @@ private:
   bool runExternal485SmokeTest()
   {
     uint8_t frame[8];
-    const size_t len = ModbusRtu::buildReadHoldingRegisters(frame, sizeof(frame), 0x01, 0x0000, 1);
-    if (len == 0)
+    const int len = modbus_build_standard_read_frame(frame, 0x01, 0x0000, 1);
+    if (len <= 0)
     {
       return false;
     }
