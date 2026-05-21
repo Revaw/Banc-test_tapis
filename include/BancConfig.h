@@ -14,18 +14,30 @@ namespace BancOptions
 // Simulation remains enabled for the first scaffold revision so the state
 // machine can be exercised before all IO is wired on the bench.
 static constexpr bool kEnableSimulation = true;
-static constexpr bool kEnableSt7735 = false;
+static constexpr bool kEnableSt7735 = true;
 static constexpr bool kEnableSdCard = false;
 static constexpr bool kEnableEspSerialFlasher = false;
 }
 
 namespace BancPins
 {
-static constexpr int kPower42VEnable = PB0;
-static constexpr int kPower42VGood = PB1;
+// Console debug:
+// - `Serial` reste sur le port serie generique du variant WeAct
+// - mapping variant: TX=PA9, RX=PA10
 
-static constexpr int kEspBootDrive = PC13;
-static constexpr int kEspResetDrive = PC14;
+// UART dedies au banc, cables explicitement par broches.
+static constexpr PinName kEspUartTx = PB_14;
+static constexpr PinName kEspUartRx = PB_15;
+static constexpr PinName kBmsUartTx = PD_5;
+static constexpr PinName kBmsUartRx = PD_6;
+static constexpr PinName kExtUartTx = PD_8;
+static constexpr PinName kExtUartRx = PD_9;
+
+static constexpr int kPower42VEnable = PE4;
+static constexpr int kPower42VGood = PE5;
+
+static constexpr int kEspBootDrive = PE6;
+static constexpr int kEspResetDrive = PE15;
 
 static constexpr int kPresencePgnd = PA0;
 static constexpr int kMeasure12V = PA1;
@@ -35,11 +47,31 @@ static constexpr int kMeasureHeaterCurrent = PA3;
 static constexpr int kBmsDeRe = PB10;
 static constexpr int kExtDeRe = PB11;
 
-static constexpr int kDisplayCs = PA4;
-static constexpr int kDisplayDc = PA5;
-static constexpr int kDisplayRst = PA6;
+// Ecran ST7735 onboard:
+// - SPI4 SCK = PE12
+// - SPI4 MOSI = PE14
+// - SPI4 CS = PE11
+// - DC = PE13
+// - BL = PE10
+// - pas de ligne reset dediee documentee
+static constexpr int kDisplayCs = PE11;
+static constexpr int kDisplayDc = PE13;
+static constexpr int kDisplayRst = -1;
+static constexpr int kDisplayBacklight = PE10;
+static constexpr PinName kDisplaySpiSck = PE_12;
+static constexpr PinName kDisplaySpiMosi = PE_14;
 
-static constexpr int kSdCs = PA15;
+// microSD onboard en SDMMC1 4-bit, pas en SPI/CS.
+static constexpr int kSdDetect = PD4;
+static constexpr PinName kSdCmd = PD_2;
+static constexpr PinName kSdCk = PC_12;
+static constexpr PinName kSdD0 = PC_8;
+static constexpr PinName kSdD1 = PC_9;
+static constexpr PinName kSdD2 = PC_10;
+static constexpr PinName kSdD3 = PC_11;
+
+static constexpr int kUserLed = PE3;
+static constexpr int kUserButton = PC13;
 }
 
 namespace BancLevels
@@ -92,4 +124,3 @@ static constexpr float kHeaterCurrentScaleMaPerVolt = 100.0f;
 }
 
 #endif
-

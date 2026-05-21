@@ -14,7 +14,7 @@ Le projet est initialise comme base de travail modulaire. Les futures fonctions 
 
 ## Structure
 
-- `src/main.cpp` : point d'entree minimal
+- `src/app_entry.cpp` : point d'entree minimal
 - `include/BancConfig.h` : configuration materielle et seuils
 - `lib/BancTestBenchApp` : orchestration globale
 - `lib/Esp32Programmer` : logique d'entree bootloader et base du futur flasher
@@ -54,4 +54,5 @@ Via le moniteur serie STM32 :
 - [docs/README.md](docs/README.md)
 - [docs/architecture_banc_test.md](docs/architecture_banc_test.md)
 - [docs/esp32_c3_flashing.md](docs/esp32_c3_flashing.md)
+- [docs/pinout_stm32_mapping.md](docs/pinout_stm32_mapping.md)
 - [docs/roadmap_feature_par_feature.md](docs/roadmap_feature_par_feature.md)

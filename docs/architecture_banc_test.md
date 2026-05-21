@@ -80,7 +80,13 @@ Utilitaires :
 ## Choix d'implementation initiaux
 
 - code modulaire comme le projet `tapis chauffant`
-- point d'entree `main.cpp` minimal
+- point d'entree `app_entry.cpp` minimal
 - etats lisibles et courts
 - mode simulation actif dans cette premiere revision
 - flash `ESP32-C3` prepare, puis complete dans une revision suivante
+
+## Pinout retenu
+
+Le mapping STM32 retenu pour la branche `dev` est documente dans :
+
+- [pinout_stm32_mapping.md](pinout_stm32_mapping.md)

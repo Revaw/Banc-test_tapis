@@ -13,13 +13,17 @@
 
 namespace
 {
+HardwareSerial gBmsSerial(BancPins::kBmsUartRx, BancPins::kBmsUartTx);
+HardwareSerial gExtSerial(BancPins::kExtUartRx, BancPins::kExtUartTx);
+HardwareSerial gEspSerial(BancPins::kEspUartRx, BancPins::kEspUartTx);
+
 class BancTestBenchApp
 {
 public:
   BancTestBenchApp()
-      : bmsPort_(Serial1, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud),
-        extPort_(Serial2, BancPins::kExtDeRe, BancSerial::kRs485ExtBaud),
-        espProgrammer_(Serial3, BancPins::kEspBootDrive, BancPins::kEspResetDrive)
+      : bmsPort_(gBmsSerial, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud),
+        extPort_(gExtSerial, BancPins::kExtDeRe, BancSerial::kRs485ExtBaud),
+        espProgrammer_(gEspSerial, BancPins::kEspBootDrive, BancPins::kEspResetDrive)
   {
   }
 
