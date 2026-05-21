@@ -83,7 +83,7 @@ private:
     command.trim();
     command.toLowerCase();
 
-    if (command.isEmpty())
+    if (command.length() == 0)
     {
       return;
     }
@@ -389,4 +389,3 @@ void loopBancTestBenchApplication()
 {
   g_app.update();
 }
-

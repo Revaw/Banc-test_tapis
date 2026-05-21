@@ -21,7 +21,7 @@ void BenchDisplay::update()
 
   Serial.print("[DISPLAY] ");
   Serial.print(stateText_);
-  if (!detailText_.isEmpty())
+  if (detailText_.length() > 0)
   {
     Serial.print(" | ");
     Serial.print(detailText_);
@@ -30,4 +30,3 @@ void BenchDisplay::update()
 
   dirty_ = false;
 }
-

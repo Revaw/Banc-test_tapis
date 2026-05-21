@@ -1,12 +1,11 @@
 #include "BancTestBenchApp.h"
 
-void setup()
+extern "C" void setup(void)
 {
   setupBancTestBenchApplication();
 }
 
-void loop()
+extern "C" void loop(void)
 {
   loopBancTestBenchApplication();
 }
-
