@@ -15,8 +15,8 @@ namespace BancOptions
 // machine can be exercised before all IO is wired on the bench.
 static constexpr bool kEnableSimulation = true;
 static constexpr bool kEnableSt7735 = true;
-static constexpr bool kEnableSdCard = false;
-static constexpr bool kEnableEspSerialFlasher = false;
+static constexpr bool kEnableSdCard = true;
+static constexpr bool kEnableEspSerialFlasher = true;
 }
 
 namespace BancPins
@@ -25,27 +25,27 @@ namespace BancPins
 // - `Serial` reste sur le port serie generique du variant WeAct
 // - mapping variant: TX=PA9, RX=PA10
 
-// UART dedies au banc, cables explicitement par broches.
-static constexpr PinName kEspUartTx = PB_14;
-static constexpr PinName kEspUartRx = PB_15;
-static constexpr PinName kBmsUartTx = PD_5;
-static constexpr PinName kBmsUartRx = PD_6;
+// Mapping confirme par le schema `SchematicProg`.
+static constexpr PinName kEspUartTx = PA_9;
+static constexpr PinName kEspUartRx = PA_10;
+static constexpr PinName kBmsUartTx = PA_4;
+static constexpr PinName kBmsUartRx = PA_3;
 static constexpr PinName kExtUartTx = PD_8;
-static constexpr PinName kExtUartRx = PD_9;
+static constexpr PinName kExtUartRx = PB_15;
 
-static constexpr int kPower42VEnable = PE4;
-static constexpr int kPower42VGood = PE5;
+static constexpr int kPower42VEnable = PA5;
+static constexpr int kPower42VGood = -1;
 
-static constexpr int kEspBootDrive = PE6;
-static constexpr int kEspResetDrive = PE15;
+static constexpr int kEspBootDrive = PA7;
+static constexpr int kEspResetDrive = PA2;
 
-static constexpr int kPresencePgnd = PA0;
-static constexpr int kMeasure12V = PA1;
-static constexpr int kMeasure3V3 = PA2;
-static constexpr int kMeasureHeaterCurrent = PA3;
+static constexpr int kPresencePgnd = PC5;
+static constexpr int kMeasure12V = PC1;
+static constexpr int kMeasure3V3 = PC4;
+static constexpr int kMeasureHeaterCurrent = PC_2;
 
-static constexpr int kBmsDeRe = PB10;
-static constexpr int kExtDeRe = PB11;
+static constexpr int kBmsDeRe = PB2;
+static constexpr int kExtDeRe = PB1;
 
 // Ecran ST7735 onboard:
 // - SPI4 SCK = PE12
@@ -82,6 +82,10 @@ static constexpr uint8_t kPower42VEnableActiveLevel = HIGH;
 static constexpr uint8_t kEspBootAssertLevel = HIGH;
 static constexpr uint8_t kEspResetAssertLevel = HIGH;
 static constexpr uint8_t kRs485TransmitActiveLevel = HIGH;
+// Le repo WeAct mentionne `PD4` cote microSD, mais la polarite de detect n'est
+// pas confirmee par la spec du banc. On ne bloque donc pas le montage SD dessus.
+static constexpr bool kUseSdDetectSignal = false;
+static constexpr uint8_t kSdDetectPresentLevel = LOW;
 }
 
 namespace BancSerial

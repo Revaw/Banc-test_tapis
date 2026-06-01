@@ -28,13 +28,25 @@
 
 typedef void (*LoopCallback)();
 
+struct ModbusPort
+{
+  HardwareSerial *serial;
+  int deRePin;
+  uint32_t baudRate;
+};
+
 // Callback optionnel appele pendant les temps morts d'attente serie.
 void modbus_set_idle_callback(LoopCallback callback);
 
 // Initialise le port serie et la broche DE/RE du transceiver RS485.
-void modbus_init(HardwareSerial *serial, int de_re_pin);
-void modbus_enable_transmit();
-void modbus_enable_receive();
+void modbus_port_init(ModbusPort *port, HardwareSerial *serial, int de_re_pin, uint32_t baud_rate);
+void modbus_port_begin(ModbusPort *port);
+void modbus_port_enable_transmit(ModbusPort *port);
+void modbus_port_enable_receive(ModbusPort *port);
+size_t modbus_port_write(ModbusPort *port, const uint8_t *data, size_t length);
+int modbus_port_available(ModbusPort *port);
+int modbus_port_read(ModbusPort *port);
+void modbus_port_flush(ModbusPort *port);
 
 // Construit une trame 0x03 au format BMS du projet tapis chauffant.
 int modbus_build_read_frame(uint8_t *buffer, uint8_t slave_id, uint16_t start_addr, uint16_t reg_count);
@@ -47,7 +59,8 @@ uint16_t calculateCRC16(const uint8_t *data, size_t length);
 bool modbus_frame_has_valid_crc(const uint8_t *frame, size_t frameLength);
 
 // Transaction brute genericable pour le polling et le bridge slave.
-int modbus_transaction_raw(const uint8_t *requestFrame,
+int modbus_transaction_raw(ModbusPort *port,
+                           const uint8_t *requestFrame,
                            size_t requestLength,
                            uint8_t *responseBuffer,
                            size_t responseCapacity,
@@ -55,9 +68,8 @@ int modbus_transaction_raw(const uint8_t *requestFrame,
                            unsigned long interByteTimeoutMs);
 
 // Helpers de haut niveau utilises par le reste du projet.
-int modbus_read_registers(uint8_t slave_id, uint16_t start_addr, uint16_t reg_count, uint8_t *dest_buffer);
-bool modbus_write_register(uint8_t slave_id, uint16_t reg_addr, uint16_t value);
-bool modbus_write_multiple_registers(uint8_t slave_id, uint16_t start_addr, uint16_t reg_count, uint8_t *data);
+int modbus_read_registers(ModbusPort *port, uint8_t slave_id, uint16_t start_addr, uint16_t reg_count, uint8_t *dest_buffer);
+bool modbus_write_register(ModbusPort *port, uint8_t slave_id, uint16_t reg_addr, uint16_t value);
+bool modbus_write_multiple_registers(ModbusPort *port, uint8_t slave_id, uint16_t start_addr, uint16_t reg_count, uint8_t *data);
 
 #endif
-

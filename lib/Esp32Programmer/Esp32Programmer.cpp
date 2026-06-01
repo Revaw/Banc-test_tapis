@@ -1,6 +1,7 @@
 #include "Esp32Programmer.h"
 
 #include "BancConfig.h"
+#include "BenchSdCard.h"
 
 namespace
 {
@@ -11,8 +12,8 @@ constexpr uint8_t kSlipEscEnd = 0xDC;
 constexpr uint8_t kSlipEscEsc = 0xDD;
 } // namespace
 
-Esp32Programmer::Esp32Programmer(HardwareSerial &serial, int bootDrivePin, int resetDrivePin)
-    : serial_(serial), bootDrivePin_(bootDrivePin), resetDrivePin_(resetDrivePin)
+Esp32Programmer::Esp32Programmer(HardwareSerial &serial, int bootDrivePin, int resetDrivePin, BenchSdCard &sdCard)
+    : serial_(serial), bootDrivePin_(bootDrivePin), resetDrivePin_(resetDrivePin), sdCard_(sdCard)
 {
 }
 
@@ -22,11 +23,33 @@ void Esp32Programmer::begin()
   pinMode(resetDrivePin_, OUTPUT);
   setBootAsserted(false);
   setResetAsserted(false);
-  serial_.begin(BancSerial::kEspBootloaderBaud);
+
+  bench_arduino_stm32_port_configure(&loaderPort_,
+                                     &serial_,
+                                     debugSerial_,
+                                     BancSerial::kEspBootloaderBaud,
+                                     BancSerial::kDebugBaud,
+                                     bootDrivePin_,
+                                     resetDrivePin_,
+                                     BancLevels::kEspBootAssertLevel == HIGH,
+                                     BancLevels::kEspResetAssertLevel == HIGH,
+                                     BancPins::kEspUartTx == PA_9 && BancPins::kEspUartRx == PA_10);
+
+  if (!(BancPins::kEspUartTx == PA_9 && BancPins::kEspUartRx == PA_10))
+  {
+    serial_.begin(BancSerial::kEspBootloaderBaud);
+  }
+}
+
+void Esp32Programmer::setDebugSerial(HardwareSerial *debugSerial)
+{
+  debugSerial_ = debugSerial;
 }
 
 bool Esp32Programmer::enterBootloader()
 {
+  ensureProgrammerSerialReady();
+
   // ESP32-C3 enters ROM serial bootloader when GPIO9 is held low at reset.
   setBootAsserted(true);
   delay(10);
@@ -38,6 +61,7 @@ bool Esp32Programmer::enterBootloader()
   delay(BancTimeouts::kBootloaderPostResetMs);
 
   drainInput(40);
+  releaseProgrammerSerial();
   return true;
 }
 
@@ -55,6 +79,8 @@ bool Esp32Programmer::resetIntoApplication()
 
 bool Esp32Programmer::sync()
 {
+  ensureProgrammerSerialReady();
+
   uint8_t payload[36];
   payload[0] = 0x07;
   payload[1] = 0x07;
@@ -72,26 +98,27 @@ bool Esp32Programmer::sync()
 
   const bool ok = readResponseForCommand(kEspCmdSync, BancTimeouts::kSyncTimeoutMs);
   setBootAsserted(false);
+  releaseProgrammerSerial();
   return ok;
 }
 
 EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *path)
 {
-  (void)path;
-
-  if (!enterBootloader())
-  {
-    return EspProgramResult::BootloaderEntryFailed;
-  }
-
-  if (!sync())
-  {
-    return EspProgramResult::SyncFailed;
-  }
-
   if (!BancOptions::kEnableSdCard)
   {
     return EspProgramResult::SdUnavailable;
+  }
+
+  uint32_t imageSize = 0;
+  const BenchSdResult sdResult = sdCard_.statFile(path, &imageSize);
+  if (sdResult == BenchSdResult::CardMissing)
+  {
+    return EspProgramResult::SdUnavailable;
+  }
+
+  if (sdResult != BenchSdResult::Ok || imageSize == 0)
+  {
+    return EspProgramResult::IoError;
   }
 
   if (!BancOptions::kEnableEspSerialFlasher)
@@ -99,10 +126,109 @@ EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *path)
     return EspProgramResult::StubNotIntegrated;
   }
 
-  // The next revision will wire this method to Espressif's
-  // esp-serial-flasher library to execute FLASH_BEGIN / FLASH_DATA /
-  // FLASH_END and MD5 verification.
-  return EspProgramResult::StubNotIntegrated;
+  return flashFromFile(path, imageSize);
+}
+
+void Esp32Programmer::ensureProgrammerSerialReady()
+{
+  bench_arduino_stm32_port_acquire(&loaderPort_);
+}
+
+void Esp32Programmer::releaseProgrammerSerial()
+{
+  bench_arduino_stm32_port_release(&loaderPort_);
+}
+
+esp_loader_error_t Esp32Programmer::connectLoader()
+{
+  esp_loader_connect_args_t connectArgs = ESP_LOADER_CONNECT_DEFAULT();
+  RETURN_ON_ERROR(esp_loader_init_uart(&loader_, &loaderPort_.port));
+  return esp_loader_connect(&loader_, &connectArgs);
+}
+
+EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t imageSize)
+{
+  FIL file = {};
+  const BenchSdResult openResult = sdCard_.openFile(path, &file);
+  if (openResult != BenchSdResult::Ok)
+  {
+    return openResult == BenchSdResult::CardMissing ? EspProgramResult::SdUnavailable
+                                                    : EspProgramResult::IoError;
+  }
+
+  EspProgramResult result = EspProgramResult::IoError;
+  ensureProgrammerSerialReady();
+
+  do
+  {
+    const esp_loader_error_t connectResult = connectLoader();
+    if (connectResult == ESP_LOADER_ERROR_TIMEOUT)
+    {
+      result = EspProgramResult::SyncFailed;
+      break;
+    }
+    if (connectResult != ESP_LOADER_SUCCESS)
+    {
+      result = EspProgramResult::BootloaderEntryFailed;
+      break;
+    }
+
+    constexpr uint32_t kFlashOffset = 0x00000000U;
+    constexpr uint32_t kFlashBlockSize = 1024U;
+    uint8_t payload[kFlashBlockSize] = {0};
+
+    esp_loader_flash_cfg_t flashConfig = {
+        .offset = kFlashOffset,
+        .image_size = alignUp4(imageSize),
+        .block_size = kFlashBlockSize,
+        .skip_verify = false,
+    };
+
+    const esp_loader_error_t startResult = esp_loader_flash_start(&loader_, &flashConfig);
+    if (startResult != ESP_LOADER_SUCCESS)
+    {
+      result = EspProgramResult::IoError;
+      break;
+    }
+
+    while (true)
+    {
+      size_t bytesRead = 0;
+      memset(payload, 0xFF, sizeof(payload));
+      const BenchSdResult readResult = sdCard_.readFile(&file, payload, sizeof(payload), &bytesRead);
+      if (readResult != BenchSdResult::Ok)
+      {
+        result = EspProgramResult::IoError;
+        break;
+      }
+
+      if (bytesRead == 0)
+      {
+        const esp_loader_error_t finishResult = esp_loader_flash_finish(&loader_, &flashConfig);
+        result = finishResult == ESP_LOADER_SUCCESS ? EspProgramResult::Success
+                                                    : EspProgramResult::IoError;
+        break;
+      }
+
+      const esp_loader_error_t writeResult =
+          esp_loader_flash_write(&loader_, &flashConfig, payload, static_cast<uint32_t>(bytesRead));
+      if (writeResult != ESP_LOADER_SUCCESS)
+      {
+        result = EspProgramResult::IoError;
+        break;
+      }
+    }
+  } while (false);
+
+  sdCard_.closeFile(&file);
+  esp_loader_deinit(&loader_);
+  releaseProgrammerSerial();
+  return result;
+}
+
+uint32_t Esp32Programmer::alignUp4(uint32_t value)
+{
+  return (value + 3U) & ~0x03U;
 }
 
 void Esp32Programmer::setBootAsserted(bool asserted)
@@ -299,4 +425,3 @@ size_t Esp32Programmer::slipEncodeByte(uint8_t value, uint8_t *dest, size_t offs
   dest[offset++] = value;
   return offset;
 }
-

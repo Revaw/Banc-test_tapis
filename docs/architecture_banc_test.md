@@ -26,17 +26,17 @@ Orchestration principale :
 Responsable de :
 
 - `POWER_42V_EN`
-- retour `POWER_GOOD`
+- coupure high-side `42 V`
 - coupure en fin de sequence ou en defaut
 
 ### `BenchMeasurements`
 
 Responsable de :
 
-- presence carte
+- `PRESENCE_CARTE`
 - rail `12 V`
 - rail `3.3 V`
-- courant sortie tapis
+- mesure puissance / sortie tapis
 
 ### `Esp32Programmer`
 
@@ -48,13 +48,15 @@ Responsable de :
 - synchro protocole ROM `ESP32-C3`
 - futur televersement du firmware depuis microSD
 
-### `Rs485Port`
+### `BenchSdCard`
 
-Abstraction simple pour :
+Responsable de :
 
-- `HardwareSerial`
-- direction `DE/RE`
-- ecriture half-duplex
+- utilisation de la `microSD onboard WeAct`
+- acces `SDMMC1` en mode `4-bit`
+- montage `FatFs`
+- verification de presence du binaire firmware et lecture fichier
+- non utilisation bloquante de `SD detect` tant que `PD4` n'est pas confirme sur le PCB final
 
 ### `ModbusLib`
 
@@ -62,6 +64,7 @@ Utilitaires :
 
 - CRC16
 - construction de trames au meme format que le projet tapis chauffant
+- pilotage `RS485` des ports du banc avec `DE/RE`
 - socle pour les futurs tests BMS et Modbus externe
 
 ## Sequence cible
@@ -84,6 +87,9 @@ Utilitaires :
 - etats lisibles et courts
 - mode simulation actif dans cette premiere revision
 - flash `ESP32-C3` prepare, puis complete dans une revision suivante
+- choix fige `microSD onboard WeAct en SDMMC1`
+- validation de presence SD basee d'abord sur `HAL_SD_Init` et `f_mount`
+- pinout STM32 aligne sur le schema `SchematicProg`
 
 ## Pinout retenu
 
