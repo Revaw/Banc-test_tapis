@@ -5,7 +5,10 @@
 void BenchPowerControl::begin()
 {
   pinMode(BancPins::kPower42VEnable, OUTPUT);
-  pinMode(BancPins::kPower42VGood, INPUT_PULLUP);
+  if (BancPins::kPower42VGood >= 0)
+  {
+    pinMode(BancPins::kPower42VGood, INPUT_PULLUP);
+  }
   setTestPowerEnabled(false);
 }
 
@@ -29,6 +32,10 @@ bool BenchPowerControl::isPowerGood() const
     return enabled_;
   }
 
+  if (BancPins::kPower42VGood < 0)
+  {
+    return enabled_;
+  }
+
   return digitalRead(BancPins::kPower42VGood) == HIGH;
 }
-

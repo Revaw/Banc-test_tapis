@@ -3,13 +3,14 @@
 #include <ctype.h>
 
 #include "BancConfig.h"
+#include "BenchBmsSimulator.h"
 #include "BenchDisplay.h"
 #include "BenchMeasurements.h"
 #include "BenchPowerControl.h"
+#include "BenchSdCard.h"
 #include "BenchTypes.h"
 #include "Esp32Programmer.h"
 #include "ModbusLib.h"
-#include "Rs485Port.h"
 
 namespace
 {
@@ -21,10 +22,11 @@ class BancTestBenchApp
 {
 public:
   BancTestBenchApp()
-      : bmsPort_(gBmsSerial, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud),
-        extPort_(gExtSerial, BancPins::kExtDeRe, BancSerial::kRs485ExtBaud),
-        espProgrammer_(gEspSerial, BancPins::kEspBootDrive, BancPins::kEspResetDrive)
+      : espProgrammer_(gEspSerial, BancPins::kEspBootDrive, BancPins::kEspResetDrive, sdCard_)
   {
+    espProgrammer_.setDebugSerial(&Serial);
+    modbus_port_init(&bmsPort_, &gBmsSerial, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud);
+    modbus_port_init(&extPort_, &gExtSerial, BancPins::kExtDeRe, BancSerial::kRs485ExtBaud);
   }
 
   void begin()
@@ -35,8 +37,10 @@ public:
     powerControl_.begin();
     measurements_.begin();
     display_.begin();
-    bmsPort_.begin();
-    extPort_.begin();
+    sdCard_.begin();
+    modbus_port_begin(&bmsPort_);
+    modbus_port_begin(&extPort_);
+    bmsSimulator_.begin(&bmsPort_);
     espProgrammer_.begin();
 
     Serial.println();
@@ -53,7 +57,10 @@ public:
   void update()
   {
     processConsole();
+    bmsSimulator_.update();
     runStateMachine();
+    display_.setMeasurements(measurements_.readSnapshot());
+    display_.setBmsActivity(bmsSimulator_.activity());
     display_.update();
   }
 
@@ -94,7 +101,7 @@ private:
 
     if (command == "help")
     {
-      Serial.println("help, status, start, readrails, bootloader, sync, flash, reset_esp, power_on, power_off");
+      Serial.println("help, status, bms_status, sd_status, start, readrails, bootloader, sync, flash, reset_esp, power_on, power_off");
       return;
     }
 
@@ -107,6 +114,18 @@ private:
     if (command == "start")
     {
       startSequence();
+      return;
+    }
+
+    if (command == "bms_status")
+    {
+      printBmsStatus();
+      return;
+    }
+
+    if (command == "sd_status")
+    {
+      printSdStatus();
       return;
     }
 
@@ -187,6 +206,54 @@ private:
     Serial.println("mA");
   }
 
+  void printBmsStatus()
+  {
+    const BenchBmsActivity &activity = bmsSimulator_.activity();
+    Serial.print("BMS handled=");
+    Serial.print(activity.frameHandled ? "YES" : "NO");
+    Serial.print(" req=0x");
+    Serial.print(activity.requestAddress, HEX);
+    Serial.print(" resp=0x");
+    Serial.print(activity.responseAddress, HEX);
+    Serial.print(" batt=");
+    Serial.print(activity.batteryId);
+    Serial.print(" reg=0x");
+    Serial.print(activity.startRegister, HEX);
+    Serial.print(" count=");
+    Serial.print(activity.registerCount);
+    Serial.print(" ok=");
+    Serial.println(activity.successfulResponses);
+  }
+
+  void printSdStatus()
+  {
+    Serial.print("SD detect=");
+    if (sdCard_.hasCardDetectSignal())
+    {
+      Serial.print(sdCard_.isCardInserted() ? "YES" : "NO");
+    }
+    else
+    {
+      Serial.print("UNUSED");
+    }
+    Serial.print(" mounted=");
+    Serial.print(sdCard_.isMounted() ? "YES" : "NO");
+
+    uint32_t imageSize = 0;
+    const BenchSdResult result = sdCard_.statFile("/firmware/merged-flash.bin", &imageSize);
+    Serial.print(" bin=");
+    Serial.print(result == BenchSdResult::Ok ? "OK" : "KO");
+    if (result == BenchSdResult::Ok)
+    {
+      Serial.print(" size=");
+      Serial.print(imageSize);
+      Serial.print("B");
+    }
+
+    Serial.print(" detail=");
+    Serial.println(sdCard_.lastErrorText());
+  }
+
   void startSequence()
   {
     if (state_ != BenchState::Ready && state_ != BenchState::Fail && state_ != BenchState::Pass)
@@ -264,7 +331,10 @@ private:
     case BenchState::TestBms485:
       if (!runBmsSmokeTest())
       {
-        fail(BenchError::E_BMS485, "BMS485 KO");
+        if ((millis() - stateSinceMs_) > 3000)
+        {
+          fail(BenchError::E_BMS485, "BMS485 KO");
+        }
         return;
       }
       setState(BenchState::TestExt485, BenchError::None, "BMS485 OK");
@@ -317,15 +387,12 @@ private:
 
   bool runBmsSmokeTest()
   {
-    uint8_t frame[8];
-    const int len = modbus_build_read_frame(frame, 1, REG_TOTAL_VOLTAGE, 1);
-    if (len <= 0)
+    if (BancOptions::kEnableSimulation)
     {
-      return false;
+      return true;
     }
 
-    bmsPort_.writeBytes(frame, len);
-    return true;
+    return bmsSimulator_.hasRecentSuccessfulExchange(2500);
   }
 
   bool runExternal485SmokeTest()
@@ -337,8 +404,7 @@ private:
       return false;
     }
 
-    extPort_.writeBytes(frame, len);
-    return true;
+    return modbus_port_write(&extPort_, frame, len) == static_cast<size_t>(len);
   }
 
   bool runHeaterSmokeTest()
@@ -352,6 +418,10 @@ private:
     state_ = newState;
     error_ = newError;
     stateSinceMs_ = millis();
+    if (newState != BenchState::FlashEsp)
+    {
+      display_.setFlashProgress(0);
+    }
 
     display_.setStatus(benchStateToString(newState), detail);
     Serial.print("[STATE] ");
@@ -376,8 +446,10 @@ private:
   BenchDisplay display_;
   BenchPowerControl powerControl_;
   BenchMeasurements measurements_;
-  Rs485Port bmsPort_;
-  Rs485Port extPort_;
+  BenchSdCard sdCard_;
+  BenchBmsSimulator bmsSimulator_;
+  ModbusPort bmsPort_ = {};
+  ModbusPort extPort_ = {};
   Esp32Programmer espProgrammer_;
 };
 

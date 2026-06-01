@@ -1,5 +1,7 @@
 #include "ModbusLib.h"
 
+#include "BancConfig.h"
+
 namespace
 {
 constexpr uint8_t MODBUS_MAX_RETRIES = 3;
@@ -8,8 +10,6 @@ constexpr uint16_t AFTER_SUCCESS_DELAY_MS = 5;
 constexpr uint16_t RETRY_DELAY_MS = 2;
 
 LoopCallback modbusIdleCallback = nullptr;
-HardwareSerial *modbusSerial = nullptr;
-int modbusDirectionPin = -1;
 } // namespace
 
 void modbus_set_idle_callback(LoopCallback callback)
@@ -17,22 +17,92 @@ void modbus_set_idle_callback(LoopCallback callback)
   modbusIdleCallback = callback;
 }
 
-void modbus_init(HardwareSerial *serial, int de_re_pin)
+void modbus_port_init(ModbusPort *port, HardwareSerial *serial, int de_re_pin, uint32_t baud_rate)
 {
-  modbusDirectionPin = de_re_pin;
-  pinMode(modbusDirectionPin, OUTPUT);
-  modbus_enable_receive();
-  modbusSerial = serial;
+  if (port == nullptr)
+  {
+    return;
+  }
+
+  port->serial = serial;
+  port->deRePin = de_re_pin;
+  port->baudRate = baud_rate;
 }
 
-void modbus_enable_transmit()
+void modbus_port_begin(ModbusPort *port)
 {
-  digitalWrite(modbusDirectionPin, HIGH);
+  if (port == nullptr || port->serial == nullptr)
+  {
+    return;
+  }
+
+  pinMode(port->deRePin, OUTPUT);
+  modbus_port_enable_receive(port);
+  port->serial->begin(port->baudRate);
 }
 
-void modbus_enable_receive()
+void modbus_port_enable_transmit(ModbusPort *port)
 {
-  digitalWrite(modbusDirectionPin, LOW);
+  if (port == nullptr)
+  {
+    return;
+  }
+
+  digitalWrite(port->deRePin, BancLevels::kRs485TransmitActiveLevel);
+}
+
+void modbus_port_enable_receive(ModbusPort *port)
+{
+  if (port == nullptr)
+  {
+    return;
+  }
+
+  digitalWrite(port->deRePin, !BancLevels::kRs485TransmitActiveLevel);
+}
+
+size_t modbus_port_write(ModbusPort *port, const uint8_t *data, size_t length)
+{
+  if (port == nullptr || port->serial == nullptr || data == nullptr || length == 0)
+  {
+    return 0;
+  }
+
+  modbus_port_enable_transmit(port);
+  const size_t written = port->serial->write(data, length);
+  port->serial->flush();
+  modbus_port_enable_receive(port);
+  return written;
+}
+
+int modbus_port_available(ModbusPort *port)
+{
+  if (port == nullptr || port->serial == nullptr)
+  {
+    return 0;
+  }
+
+  return port->serial->available();
+}
+
+int modbus_port_read(ModbusPort *port)
+{
+  if (port == nullptr || port->serial == nullptr)
+  {
+    return -1;
+  }
+
+  return port->serial->read();
+}
+
+void modbus_port_flush(ModbusPort *port)
+{
+  if (port == nullptr || port->serial == nullptr)
+  {
+    return;
+  }
+
+  port->serial->flush();
 }
 
 int modbus_build_read_frame(uint8_t *buffer, uint8_t slave_id, uint16_t start_addr, uint16_t reg_count)
@@ -105,37 +175,38 @@ bool modbus_frame_has_valid_crc(const uint8_t *frame, size_t frameLength)
   return receivedCrc == expectedCrc;
 }
 
-int modbus_transaction_raw(const uint8_t *requestFrame,
+int modbus_transaction_raw(ModbusPort *port,
+                           const uint8_t *requestFrame,
                            size_t requestLength,
                            uint8_t *responseBuffer,
                            size_t responseCapacity,
                            unsigned long firstByteTimeoutMs,
                            unsigned long interByteTimeoutMs)
 {
-  if (modbusSerial == nullptr || requestFrame == nullptr || responseBuffer == nullptr || requestLength == 0 || responseCapacity == 0)
+  if (port == nullptr || port->serial == nullptr || requestFrame == nullptr || responseBuffer == nullptr || requestLength == 0 || responseCapacity == 0)
   {
     return -1;
   }
 
-  while (modbusSerial->available() > 0)
+  while (modbus_port_available(port) > 0)
   {
-    modbusSerial->read();
+    modbus_port_read(port);
   }
 
-  modbus_enable_transmit();
-  modbusSerial->write(requestFrame, requestLength);
-  modbusSerial->flush();
+  modbus_port_enable_transmit(port);
+  port->serial->write(requestFrame, requestLength);
+  modbus_port_flush(port);
   delay(2);
-  modbus_enable_receive();
+  modbus_port_enable_receive(port);
 
   size_t responseLength = 0;
   unsigned long deadlineMs = millis() + firstByteTimeoutMs;
 
   while (millis() < deadlineMs && responseLength < responseCapacity)
   {
-    if (modbusSerial->available() > 0)
+    if (modbus_port_available(port) > 0)
     {
-      responseBuffer[responseLength++] = static_cast<uint8_t>(modbusSerial->read());
+      responseBuffer[responseLength++] = static_cast<uint8_t>(modbus_port_read(port));
       deadlineMs = millis() + interByteTimeoutMs;
       continue;
     }
@@ -157,7 +228,7 @@ int modbus_transaction_raw(const uint8_t *requestFrame,
   return static_cast<int>(responseLength);
 }
 
-int modbus_read_registers(uint8_t slave_id, uint16_t start_addr, uint16_t reg_count, uint8_t *dest_buffer)
+int modbus_read_registers(ModbusPort *port, uint8_t slave_id, uint16_t start_addr, uint16_t reg_count, uint8_t *dest_buffer)
 {
   uint8_t frame[8] = {0};
   uint8_t response[256] = {0};
@@ -166,7 +237,8 @@ int modbus_read_registers(uint8_t slave_id, uint16_t start_addr, uint16_t reg_co
 
   for (uint8_t retryIndex = 0; retryIndex < MODBUS_MAX_RETRIES; retryIndex++)
   {
-    const int responseLength = modbus_transaction_raw(frame,
+    const int responseLength = modbus_transaction_raw(port,
+                                                      frame,
                                                       sizeof(frame),
                                                       response,
                                                       sizeof(response),
@@ -193,7 +265,7 @@ int modbus_read_registers(uint8_t slave_id, uint16_t start_addr, uint16_t reg_co
   return -1;
 }
 
-bool modbus_write_register(uint8_t slave_id, uint16_t reg_addr, uint16_t value)
+bool modbus_write_register(ModbusPort *port, uint8_t slave_id, uint16_t reg_addr, uint16_t value)
 {
   uint8_t frame[8] = {0};
   frame[0] = static_cast<uint8_t>(0x80 + slave_id);
@@ -209,7 +281,8 @@ bool modbus_write_register(uint8_t slave_id, uint16_t reg_addr, uint16_t value)
   for (uint8_t retryIndex = 0; retryIndex < MODBUS_MAX_RETRIES; retryIndex++)
   {
     uint8_t response[32] = {0};
-    const int responseLength = modbus_transaction_raw(frame,
+    const int responseLength = modbus_transaction_raw(port,
+                                                      frame,
                                                       sizeof(frame),
                                                       response,
                                                       sizeof(response),
@@ -232,7 +305,7 @@ bool modbus_write_register(uint8_t slave_id, uint16_t reg_addr, uint16_t value)
   return false;
 }
 
-bool modbus_write_multiple_registers(uint8_t slave_id, uint16_t start_addr, uint16_t reg_count, uint8_t *data)
+bool modbus_write_multiple_registers(ModbusPort *port, uint8_t slave_id, uint16_t start_addr, uint16_t reg_count, uint8_t *data)
 {
   uint8_t frame[256] = {0};
   const uint8_t byteCount = static_cast<uint8_t>(reg_count * 2);
@@ -253,7 +326,8 @@ bool modbus_write_multiple_registers(uint8_t slave_id, uint16_t start_addr, uint
   for (uint8_t retryIndex = 0; retryIndex < MODBUS_MAX_RETRIES; retryIndex++)
   {
     uint8_t response[32] = {0};
-    const int responseLength = modbus_transaction_raw(frame,
+    const int responseLength = modbus_transaction_raw(port,
+                                                      frame,
                                                       frameLength,
                                                       response,
                                                       sizeof(response),
@@ -277,4 +351,3 @@ bool modbus_write_multiple_registers(uint8_t slave_id, uint16_t start_addr, uint
 
   return false;
 }
-
