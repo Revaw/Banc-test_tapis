@@ -14,6 +14,7 @@ public:
   void setMeasurements(const BenchMeasurementsSnapshot &snapshot);
   void setBmsActivity(const BenchBmsActivity &activity);
   void setFlashProgress(uint8_t percent);
+  void setSerialMirrorEnabled(bool enabled);
   void update();
 
 private:
@@ -24,6 +25,7 @@ private:
   BenchMeasurementsSnapshot measurements_ = {};
   BenchBmsActivity bmsActivity_ = {};
   uint8_t flashProgressPercent_ = 0;
+  bool serialMirrorEnabled_ = true;
   bool dirty_ = false;
   unsigned long lastRenderMs_ = 0;
 };

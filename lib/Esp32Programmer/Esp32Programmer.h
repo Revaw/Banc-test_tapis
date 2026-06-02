@@ -15,9 +15,17 @@ enum class EspProgramResult : uint8_t
   SyncFailed,
   BootloaderEntryFailed,
   SdUnavailable,
+  FirmwareMissing,
+  FileOpenFailed,
+  FileReadFailed,
   StubNotIntegrated,
+  FlashStartFailed,
+  FlashWriteFailed,
+  FlashVerifyFailed,
   IoError
 };
+
+typedef void (*EspFlashProgressCallback)(uint8_t percent, void *context);
 
 class Esp32Programmer
 {
@@ -26,10 +34,13 @@ public:
 
   void begin();
   void setDebugSerial(HardwareSerial *debugSerial);
+  void setProgressCallback(EspFlashProgressCallback callback, void *context);
   bool enterBootloader();
   bool resetIntoApplication();
   bool sync();
   EspProgramResult programFirmwareFromSd(const char *path);
+  const char *lastErrorText() const;
+  static const char *resultToString(EspProgramResult result);
 
 private:
   void ensureProgrammerSerialReady();
@@ -37,6 +48,8 @@ private:
   esp_loader_error_t connectLoader();
   EspProgramResult flashFromFile(const char *path, uint32_t imageSize);
   static uint32_t alignUp4(uint32_t value);
+  void reportProgress(uint8_t percent);
+  void setLastError(const char *text);
   void setBootAsserted(bool asserted);
   void setResetAsserted(bool asserted);
   void drainInput(unsigned long durationMs);
@@ -54,6 +67,10 @@ private:
   BenchSdCard &sdCard_;
   bench_arduino_stm32_port_t loaderPort_ = {};
   esp_loader_t loader_ = {};
+  EspFlashProgressCallback progressCallback_ = nullptr;
+  void *progressContext_ = nullptr;
+  String lastErrorText_;
+  uint8_t lastProgressPercent_ = 0;
 };
 
 #endif

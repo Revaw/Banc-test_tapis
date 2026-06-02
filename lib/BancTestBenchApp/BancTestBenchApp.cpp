@@ -25,6 +25,7 @@ public:
       : espProgrammer_(gEspSerial, BancPins::kEspBootDrive, BancPins::kEspResetDrive, sdCard_)
   {
     espProgrammer_.setDebugSerial(&Serial);
+    espProgrammer_.setProgressCallback(&BancTestBenchApp::onFlashProgressThunk, this);
     modbus_port_init(&bmsPort_, &gBmsSerial, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud);
     modbus_port_init(&extPort_, &gExtSerial, BancPins::kExtDeRe, BancSerial::kRs485ExtBaud);
   }
@@ -363,7 +364,13 @@ private:
 
   void executeFlashStep()
   {
+    display_.setSerialMirrorEnabled(false);
+    display_.setStatus("FLASH", "CONNECT");
+    display_.setFlashProgress(0);
+    display_.update();
+
     const EspProgramResult result = espProgrammer_.programFirmwareFromSd("/firmware/merged-flash.bin");
+    display_.setSerialMirrorEnabled(true);
 
     switch (result)
     {
@@ -373,16 +380,45 @@ private:
     case EspProgramResult::SdUnavailable:
       fail(BenchError::E_SD, "microSD inactive");
       return;
+    case EspProgramResult::FirmwareMissing:
+      fail(BenchError::E_SD, "BIN absent");
+      return;
     case EspProgramResult::StubNotIntegrated:
       fail(BenchError::E_FLASH, "Flasher a finaliser");
       return;
+    case EspProgramResult::FileOpenFailed:
+    case EspProgramResult::FileReadFailed:
+      fail(BenchError::E_SD, espProgrammer_.lastErrorText());
+      return;
+    case EspProgramResult::FlashStartFailed:
+    case EspProgramResult::FlashWriteFailed:
+    case EspProgramResult::FlashVerifyFailed:
     case EspProgramResult::SyncFailed:
     case EspProgramResult::BootloaderEntryFailed:
     case EspProgramResult::IoError:
     default:
-      fail(BenchError::E_FLASH, "Flash ESP KO");
+      fail(BenchError::E_FLASH, espProgrammer_.lastErrorText());
       return;
     }
+  }
+
+  static void onFlashProgressThunk(uint8_t percent, void *context)
+  {
+    if (context == nullptr)
+    {
+      return;
+    }
+
+    static_cast<BancTestBenchApp *>(context)->onFlashProgress(percent);
+  }
+
+  void onFlashProgress(uint8_t percent)
+  {
+    char detail[20];
+    snprintf(detail, sizeof(detail), "WRITE %u%%", percent);
+    display_.setStatus("FLASH", detail);
+    display_.setFlashProgress(percent);
+    display_.update();
   }
 
   bool runBmsSmokeTest()

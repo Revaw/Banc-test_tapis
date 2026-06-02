@@ -46,6 +46,12 @@ void Esp32Programmer::setDebugSerial(HardwareSerial *debugSerial)
   debugSerial_ = debugSerial;
 }
 
+void Esp32Programmer::setProgressCallback(EspFlashProgressCallback callback, void *context)
+{
+  progressCallback_ = callback;
+  progressContext_ = context;
+}
+
 bool Esp32Programmer::enterBootloader()
 {
   ensureProgrammerSerialReady();
@@ -104,8 +110,12 @@ bool Esp32Programmer::sync()
 
 EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *path)
 {
+  reportProgress(0);
+  setLastError("");
+
   if (!BancOptions::kEnableSdCard)
   {
+    setLastError("SD disabled");
     return EspProgramResult::SdUnavailable;
   }
 
@@ -113,16 +123,25 @@ EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *path)
   const BenchSdResult sdResult = sdCard_.statFile(path, &imageSize);
   if (sdResult == BenchSdResult::CardMissing)
   {
+    setLastError("microSD missing");
     return EspProgramResult::SdUnavailable;
   }
 
-  if (sdResult != BenchSdResult::Ok || imageSize == 0)
+  if (sdResult != BenchSdResult::Ok)
   {
-    return EspProgramResult::IoError;
+    setLastError("firmware BIN missing");
+    return EspProgramResult::FirmwareMissing;
+  }
+
+  if (imageSize == 0)
+  {
+    setLastError("firmware BIN empty");
+    return EspProgramResult::FirmwareMissing;
   }
 
   if (!BancOptions::kEnableEspSerialFlasher)
   {
+    setLastError("serial flasher disabled");
     return EspProgramResult::StubNotIntegrated;
   }
 
@@ -152,8 +171,10 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
   const BenchSdResult openResult = sdCard_.openFile(path, &file);
   if (openResult != BenchSdResult::Ok)
   {
+    setLastError(openResult == BenchSdResult::CardMissing ? "microSD missing"
+                                                          : "failed to open BIN");
     return openResult == BenchSdResult::CardMissing ? EspProgramResult::SdUnavailable
-                                                    : EspProgramResult::IoError;
+                                                    : EspProgramResult::FileOpenFailed;
   }
 
   EspProgramResult result = EspProgramResult::IoError;
@@ -164,11 +185,13 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
     const esp_loader_error_t connectResult = connectLoader();
     if (connectResult == ESP_LOADER_ERROR_TIMEOUT)
     {
+      setLastError("bootloader sync timeout");
       result = EspProgramResult::SyncFailed;
       break;
     }
     if (connectResult != ESP_LOADER_SUCCESS)
     {
+      setLastError("bootloader connect failed");
       result = EspProgramResult::BootloaderEntryFailed;
       break;
     }
@@ -187,10 +210,12 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
     const esp_loader_error_t startResult = esp_loader_flash_start(&loader_, &flashConfig);
     if (startResult != ESP_LOADER_SUCCESS)
     {
-      result = EspProgramResult::IoError;
+      setLastError("flash start failed");
+      result = EspProgramResult::FlashStartFailed;
       break;
     }
 
+    uint32_t totalBytesWritten = 0;
     while (true)
     {
       size_t bytesRead = 0;
@@ -198,15 +223,30 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
       const BenchSdResult readResult = sdCard_.readFile(&file, payload, sizeof(payload), &bytesRead);
       if (readResult != BenchSdResult::Ok)
       {
-        result = EspProgramResult::IoError;
+        setLastError("BIN read failed");
+        result = EspProgramResult::FileReadFailed;
         break;
       }
 
       if (bytesRead == 0)
       {
         const esp_loader_error_t finishResult = esp_loader_flash_finish(&loader_, &flashConfig);
-        result = finishResult == ESP_LOADER_SUCCESS ? EspProgramResult::Success
-                                                    : EspProgramResult::IoError;
+        if (finishResult == ESP_LOADER_SUCCESS)
+        {
+          reportProgress(100);
+          setLastError("flash complete");
+          result = EspProgramResult::Success;
+        }
+        else if (finishResult == ESP_LOADER_ERROR_INVALID_MD5)
+        {
+          setLastError("flash verify failed");
+          result = EspProgramResult::FlashVerifyFailed;
+        }
+        else
+        {
+          setLastError("flash finish failed");
+          result = EspProgramResult::IoError;
+        }
         break;
       }
 
@@ -214,9 +254,14 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
           esp_loader_flash_write(&loader_, &flashConfig, payload, static_cast<uint32_t>(bytesRead));
       if (writeResult != ESP_LOADER_SUCCESS)
       {
-        result = EspProgramResult::IoError;
+        setLastError("flash write failed");
+        result = EspProgramResult::FlashWriteFailed;
         break;
       }
+
+      totalBytesWritten += static_cast<uint32_t>(bytesRead);
+      const uint32_t percent = imageSize == 0 ? 0U : (totalBytesWritten * 100U) / imageSize;
+      reportProgress(static_cast<uint8_t>(percent >= 100U ? 99U : percent));
     }
   } while (false);
 
@@ -229,6 +274,57 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
 uint32_t Esp32Programmer::alignUp4(uint32_t value)
 {
   return (value + 3U) & ~0x03U;
+}
+
+void Esp32Programmer::reportProgress(uint8_t percent)
+{
+  lastProgressPercent_ = percent;
+  if (progressCallback_ != nullptr)
+  {
+    progressCallback_(percent, progressContext_);
+  }
+}
+
+void Esp32Programmer::setLastError(const char *text)
+{
+  lastErrorText_ = text ? text : "";
+}
+
+const char *Esp32Programmer::lastErrorText() const
+{
+  return lastErrorText_.c_str();
+}
+
+const char *Esp32Programmer::resultToString(EspProgramResult result)
+{
+  switch (result)
+  {
+  case EspProgramResult::Success:
+    return "Success";
+  case EspProgramResult::SyncFailed:
+    return "SyncFailed";
+  case EspProgramResult::BootloaderEntryFailed:
+    return "BootloaderEntryFailed";
+  case EspProgramResult::SdUnavailable:
+    return "SdUnavailable";
+  case EspProgramResult::FirmwareMissing:
+    return "FirmwareMissing";
+  case EspProgramResult::FileOpenFailed:
+    return "FileOpenFailed";
+  case EspProgramResult::FileReadFailed:
+    return "FileReadFailed";
+  case EspProgramResult::StubNotIntegrated:
+    return "StubNotIntegrated";
+  case EspProgramResult::FlashStartFailed:
+    return "FlashStartFailed";
+  case EspProgramResult::FlashWriteFailed:
+    return "FlashWriteFailed";
+  case EspProgramResult::FlashVerifyFailed:
+    return "FlashVerifyFailed";
+  case EspProgramResult::IoError:
+  default:
+    return "IoError";
+  }
 }
 
 void Esp32Programmer::setBootAsserted(bool asserted)
