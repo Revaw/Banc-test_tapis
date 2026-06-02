@@ -1,7 +1,5 @@
 #include "BancTestBenchApp.h"
 
-#include <ctype.h>
-
 #include "BancConfig.h"
 #include "BenchBmsSimulator.h"
 #include "BenchDisplay.h"
@@ -24,7 +22,6 @@ public:
   BancTestBenchApp()
       : espProgrammer_(gEspSerial, BancPins::kEspBootDrive, BancPins::kEspResetDrive, sdCard_)
   {
-    espProgrammer_.setDebugSerial(&Serial);
     espProgrammer_.setProgressCallback(&BancTestBenchApp::onFlashProgressThunk, this);
     modbus_port_init(&bmsPort_, &gBmsSerial, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud);
     modbus_port_init(&extPort_, &gExtSerial, BancPins::kExtDeRe, BancSerial::kRs485ExtBaud);
@@ -32,9 +29,6 @@ public:
 
   void begin()
   {
-    Serial.begin(BancSerial::kDebugBaud);
-    delay(400);
-
     powerControl_.begin();
     measurements_.begin();
     display_.begin();
@@ -44,21 +38,13 @@ public:
     bmsSimulator_.begin(&bmsPort_);
     espProgrammer_.begin();
 
-    Serial.println();
-    Serial.println("=== Banc test tapis chauffant ===");
-    Serial.print("Projet: ");
-    Serial.print(BancProject::kName);
-    Serial.print(" v");
-    Serial.println(BancProject::kVersion);
-    Serial.println("Tapez 'help' pour les commandes.");
-
-    setState(BenchState::Ready, BenchError::None, "Bench ready");
+    setState(BenchState::Ready, BenchError::None, "Insert card");
   }
 
   void update()
   {
-    processConsole();
     bmsSimulator_.update();
+    maybeAutoStartSequence();
     runStateMachine();
     display_.setMeasurements(measurements_.readSnapshot());
     display_.setBmsActivity(bmsSimulator_.activity());
@@ -66,204 +52,38 @@ public:
   }
 
 private:
-  void processConsole()
-  {
-    while (Serial.available() > 0)
-    {
-      const char raw = static_cast<char>(Serial.read());
-      if (raw == '\r')
-      {
-        continue;
-      }
-
-      if (raw == '\n')
-      {
-        handleCommand(commandBuffer_);
-        commandBuffer_ = "";
-        continue;
-      }
-
-      if (isprint(static_cast<unsigned char>(raw)))
-      {
-        commandBuffer_ += raw;
-      }
-    }
-  }
-
-  void handleCommand(String command)
-  {
-    command.trim();
-    command.toLowerCase();
-
-    if (command.length() == 0)
-    {
-      return;
-    }
-
-    if (command == "help")
-    {
-      Serial.println("help, status, bms_status, sd_status, start, readrails, bootloader, sync, flash, reset_esp, power_on, power_off");
-      return;
-    }
-
-    if (command == "status")
-    {
-      printStatus();
-      return;
-    }
-
-    if (command == "start")
-    {
-      startSequence();
-      return;
-    }
-
-    if (command == "bms_status")
-    {
-      printBmsStatus();
-      return;
-    }
-
-    if (command == "sd_status")
-    {
-      printSdStatus();
-      return;
-    }
-
-    if (command == "readrails")
-    {
-      const BenchMeasurementsSnapshot snapshot = measurements_.readSnapshot();
-      printSnapshot(snapshot);
-      return;
-    }
-
-    if (command == "bootloader")
-    {
-      const bool ok = espProgrammer_.enterBootloader();
-      Serial.println(ok ? "ESP bootloader requested." : "ESP bootloader request failed.");
-      return;
-    }
-
-    if (command == "sync")
-    {
-      const bool ok = espProgrammer_.sync();
-      Serial.println(ok ? "ESP sync OK." : "ESP sync failed.");
-      return;
-    }
-
-    if (command == "flash")
-    {
-      executeFlashStep();
-      return;
-    }
-
-    if (command == "reset_esp")
-    {
-      const bool ok = espProgrammer_.resetIntoApplication();
-      Serial.println(ok ? "ESP application reset sent." : "ESP application reset failed.");
-      return;
-    }
-
-    if (command == "power_on")
-    {
-      powerControl_.setTestPowerEnabled(true);
-      Serial.println("42V test power enabled.");
-      return;
-    }
-
-    if (command == "power_off")
-    {
-      powerControl_.setTestPowerEnabled(false);
-      Serial.println("42V test power disabled.");
-      return;
-    }
-
-    Serial.print("Commande inconnue: ");
-    Serial.println(command);
-  }
-
-  void printStatus()
-  {
-    Serial.print("State=");
-    Serial.print(benchStateToString(state_));
-    Serial.print(" Error=");
-    Serial.print(benchErrorToString(error_));
-    Serial.print(" Power42V=");
-    Serial.println(powerControl_.isTestPowerEnabled() ? "ON" : "OFF");
-
-    printSnapshot(measurements_.readSnapshot());
-  }
-
-  void printSnapshot(const BenchMeasurementsSnapshot &snapshot)
-  {
-    Serial.print("Card=");
-    Serial.print(snapshot.cardPresent ? "YES" : "NO");
-    Serial.print(" 12V=");
-    Serial.print(snapshot.rail12V, 2);
-    Serial.print("V 3V3=");
-    Serial.print(snapshot.rail3V3, 2);
-    Serial.print("V Heater=");
-    Serial.print(snapshot.heaterCurrentMa, 1);
-    Serial.println("mA");
-  }
-
-  void printBmsStatus()
-  {
-    const BenchBmsActivity &activity = bmsSimulator_.activity();
-    Serial.print("BMS handled=");
-    Serial.print(activity.frameHandled ? "YES" : "NO");
-    Serial.print(" req=0x");
-    Serial.print(activity.requestAddress, HEX);
-    Serial.print(" resp=0x");
-    Serial.print(activity.responseAddress, HEX);
-    Serial.print(" batt=");
-    Serial.print(activity.batteryId);
-    Serial.print(" reg=0x");
-    Serial.print(activity.startRegister, HEX);
-    Serial.print(" count=");
-    Serial.print(activity.registerCount);
-    Serial.print(" ok=");
-    Serial.println(activity.successfulResponses);
-  }
-
-  void printSdStatus()
-  {
-    Serial.print("SD detect=");
-    if (sdCard_.hasCardDetectSignal())
-    {
-      Serial.print(sdCard_.isCardInserted() ? "YES" : "NO");
-    }
-    else
-    {
-      Serial.print("UNUSED");
-    }
-    Serial.print(" mounted=");
-    Serial.print(sdCard_.isMounted() ? "YES" : "NO");
-
-    uint32_t imageSize = 0;
-    const BenchSdResult result = sdCard_.statFile("/firmware/merged-flash.bin", &imageSize);
-    Serial.print(" bin=");
-    Serial.print(result == BenchSdResult::Ok ? "OK" : "KO");
-    if (result == BenchSdResult::Ok)
-    {
-      Serial.print(" size=");
-      Serial.print(imageSize);
-      Serial.print("B");
-    }
-
-    Serial.print(" detail=");
-    Serial.println(sdCard_.lastErrorText());
-  }
-
   void startSequence()
   {
-    if (state_ != BenchState::Ready && state_ != BenchState::Fail && state_ != BenchState::Pass)
+    if (state_ != BenchState::Ready)
     {
-      Serial.println("Sequence deja en cours.");
       return;
     }
 
     setState(BenchState::CardDetect, BenchError::None, "Start requested");
+  }
+
+  void maybeAutoStartSequence()
+  {
+    const bool cardPresent = measurements_.readSnapshot().cardPresent;
+    if (!cardPresent)
+    {
+      cardPreviouslyPresent_ = false;
+      if (state_ == BenchState::Pass || state_ == BenchState::Fail)
+      {
+        error_ = BenchError::None;
+        setState(BenchState::Ready, BenchError::None, "Insert card");
+      }
+      return;
+    }
+
+    if (!cardPreviouslyPresent_ && state_ == BenchState::Ready)
+    {
+      cardPreviouslyPresent_ = true;
+      startSequence();
+      return;
+    }
+
+    cardPreviouslyPresent_ = true;
   }
 
   void runStateMachine()
@@ -364,13 +184,11 @@ private:
 
   void executeFlashStep()
   {
-    display_.setSerialMirrorEnabled(false);
     display_.setStatus("FLASH", "CONNECT");
     display_.setFlashProgress(0);
     display_.update();
 
     const EspProgramResult result = espProgrammer_.programFirmwareFromSd("/firmware/merged-flash.bin");
-    display_.setSerialMirrorEnabled(true);
 
     switch (result)
     {
@@ -460,24 +278,18 @@ private:
     }
 
     display_.setStatus(benchStateToString(newState), detail);
-    Serial.print("[STATE] ");
-    Serial.print(benchStateToString(newState));
-    Serial.print(" | ");
-    Serial.println(detail ? detail : "");
   }
 
   void fail(BenchError error, const char *detail)
   {
     powerControl_.setTestPowerEnabled(false);
     setState(BenchState::Fail, error, detail);
-    Serial.print("[ERROR] ");
-    Serial.println(benchErrorToString(error));
   }
 
   BenchState state_ = BenchState::Ready;
   BenchError error_ = BenchError::None;
   unsigned long stateSinceMs_ = 0;
-  String commandBuffer_;
+  bool cardPreviouslyPresent_ = false;
 
   BenchDisplay display_;
   BenchPowerControl powerControl_;

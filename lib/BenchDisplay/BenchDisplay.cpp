@@ -66,12 +66,6 @@ void BenchDisplay::setFlashProgress(uint8_t percent)
   dirty_ = true;
 }
 
-void BenchDisplay::setSerialMirrorEnabled(bool enabled)
-{
-  serialMirrorEnabled_ = enabled;
-  dirty_ = true;
-}
-
 void BenchDisplay::update()
 {
   if (!dirty_ && (millis() - lastRenderMs_) < 250)
@@ -86,45 +80,6 @@ void BenchDisplay::update()
 
 void BenchDisplay::render()
 {
-  if (serialMirrorEnabled_)
-  {
-    Serial.print("[DISPLAY] ");
-    Serial.print(stateText_);
-    if (detailText_.length() > 0)
-    {
-      Serial.print(" | ");
-      Serial.print(detailText_);
-    }
-
-    Serial.print(" | 12V=");
-    Serial.print(measurements_.rail12V, 2);
-    Serial.print(" 3V3=");
-    Serial.print(measurements_.rail3V3, 2);
-    Serial.print(" I=");
-    Serial.print(measurements_.heaterCurrentMa, 0);
-    Serial.print("mA");
-
-    if (bmsActivity_.successfulResponses > 0)
-    {
-      Serial.print(" | BMS ");
-      Serial.print("0x");
-      Serial.print(bmsActivity_.requestAddress, HEX);
-      Serial.print("->0x");
-      Serial.print(bmsActivity_.responseAddress, HEX);
-      Serial.print(" #");
-      Serial.print(bmsActivity_.successfulResponses);
-    }
-
-    if (flashProgressPercent_ > 0)
-    {
-      Serial.print(" | FLASH ");
-      Serial.print(flashProgressPercent_);
-      Serial.print("%");
-    }
-
-    Serial.println();
-  }
-
 #if BENCH_HAS_TFT
   if (BancOptions::kEnableSt7735)
   {
