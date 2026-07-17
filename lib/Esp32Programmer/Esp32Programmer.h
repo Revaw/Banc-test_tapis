@@ -100,6 +100,11 @@ public:
   EspProgramResult programFirmwareFromSd(const char *path);
 
   /**
+    * @brief  Prefer a pre-compressed firmware image, falling back to raw BIN.
+    */
+  EspProgramResult programFirmwareFromSd(const char *rawPath, const char *deflatePath);
+
+  /**
     * @brief  Return human-readable detail for the last failure.
     */
   const char *lastErrorText() const;
@@ -116,10 +121,26 @@ private:
   esp_loader_error_t connectLoader();
   esp_loader_error_t increaseTransmissionRate(uint32_t baudRate);
   EspProgramResult validateMergedFirmwareImage(const char *path, uint32_t imageSize);
+  EspProgramResult readDeflateHeader(const char *path,
+                                     uint32_t fileSize,
+                                     uint32_t *rawSize,
+                                     uint32_t *compressedSize,
+                                     uint8_t expectedMd5Hex[32]);
   EspProgramResult flashFromFile(const char *path, uint32_t imageSize);
   EspProgramResult flashFromFileAtBaud(const char *path, uint32_t imageSize, uint32_t baudRate);
+  EspProgramResult flashDeflateFromFile(const char *path,
+                                        uint32_t rawSize,
+                                        uint32_t compressedSize,
+                                        const uint8_t expectedMd5Hex[32]);
+  EspProgramResult flashDeflateFromFileAtBaud(const char *path,
+                                              uint32_t rawSize,
+                                              uint32_t compressedSize,
+                                              const uint8_t expectedMd5Hex[32],
+                                              uint32_t baudRate);
   bool shouldRetryAtLowerBaud(EspProgramResult result) const;
   static uint32_t alignUp4(uint32_t value);
+  static uint32_t readLe32(const uint8_t *data);
+  static bool isHexMd5(const uint8_t md5Hex[32]);
   void reportProgress(uint8_t percent);
   void reportStatus(const char *stage, const char *detail);
   void setLastError(const char *text);

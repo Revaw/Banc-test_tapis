@@ -10,6 +10,8 @@ constexpr uint8_t kSlipEnd = 0xC0;
 constexpr uint8_t kSlipEsc = 0xDB;
 constexpr uint8_t kSlipEscEnd = 0xDC;
 constexpr uint8_t kSlipEscEsc = 0xDD;
+constexpr uint32_t kDeflateHeaderSize = 44U;
+constexpr uint8_t kDeflateMagic[4] = {'B', 'Z', 'F', '1'};
 } // namespace
 
 Esp32Programmer::Esp32Programmer(HardwareSerial &serial, int bootDrivePin, int resetDrivePin, BenchSdCard &sdCard)
@@ -120,6 +122,11 @@ bool Esp32Programmer::sync()
 
 EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *path)
 {
+  return programFirmwareFromSd(path, nullptr);
+}
+
+EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *rawPath, const char *deflatePath)
+{
   reportProgress(0);
   setLastError("");
   reportStatus("CHECK", "validate sd");
@@ -130,8 +137,54 @@ EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *path)
     return EspProgramResult::SdUnavailable;
   }
 
+  if (deflatePath != nullptr)
+  {
+    uint32_t deflateFileSize = 0;
+    const BenchSdResult deflateStat = sdCard_.statFile(deflatePath, &deflateFileSize);
+    if (deflateStat == BenchSdResult::Ok)
+    {
+      uint32_t rawSize = 0;
+      uint32_t compressedSize = 0;
+      uint8_t expectedMd5Hex[32] = {0};
+      const EspProgramResult headerResult =
+          readDeflateHeader(deflatePath, deflateFileSize, &rawSize, &compressedSize, expectedMd5Hex);
+      if (headerResult != EspProgramResult::Success)
+      {
+        return headerResult;
+      }
+
+      char detail[56];
+      snprintf(detail,
+               sizeof(detail),
+               "deflate %lu/%lu",
+               static_cast<unsigned long>(compressedSize),
+               static_cast<unsigned long>(rawSize));
+      reportStatus("BIN", detail);
+      reportProgress(1);
+
+      if (!BancOptions::kEnableEspSerialFlasher)
+      {
+        setLastError("serial flasher disabled");
+        reportStatus("CHECK", "serial flasher disabled");
+        return EspProgramResult::StubNotIntegrated;
+      }
+
+      reportStatus("FLOW", "enter flashDeflate");
+      return flashDeflateFromFile(deflatePath, rawSize, compressedSize, expectedMd5Hex);
+    }
+
+    if (deflateStat == BenchSdResult::CardMissing)
+    {
+      setLastError("microSD missing");
+      reportStatus("CHECK", "microSD missing");
+      return EspProgramResult::SdUnavailable;
+    }
+
+    reportStatus("BIN", "no deflate image");
+  }
+
   uint32_t imageSize = 0;
-  const BenchSdResult sdResult = sdCard_.statFile(path, &imageSize);
+  const BenchSdResult sdResult = sdCard_.statFile(rawPath, &imageSize);
   if (sdResult == BenchSdResult::CardMissing)
   {
     setLastError("microSD missing");
@@ -158,7 +211,7 @@ EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *path)
   reportStatus("CHECK", detail);
   reportProgress(1);
 
-  const EspProgramResult imageResult = validateMergedFirmwareImage(path, imageSize);
+  const EspProgramResult imageResult = validateMergedFirmwareImage(rawPath, imageSize);
   if (imageResult != EspProgramResult::Success)
   {
     return imageResult;
@@ -172,7 +225,7 @@ EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *path)
   }
 
   reportStatus("FLOW", "enter flashFromFile");
-  return flashFromFile(path, imageSize);
+  return flashFromFile(rawPath, imageSize);
 }
 
 EspProgramResult Esp32Programmer::validateMergedFirmwareImage(const char *path, uint32_t imageSize)
@@ -238,6 +291,71 @@ EspProgramResult Esp32Programmer::validateMergedFirmwareImage(const char *path, 
 
   sdCard_.closeFile(&file);
   return result;
+}
+
+EspProgramResult Esp32Programmer::readDeflateHeader(const char *path,
+                                                    uint32_t fileSize,
+                                                    uint32_t *rawSize,
+                                                    uint32_t *compressedSize,
+                                                    uint8_t expectedMd5Hex[32])
+{
+  if (rawSize == nullptr || compressedSize == nullptr || expectedMd5Hex == nullptr)
+  {
+    setLastError("invalid deflate header parameter");
+    return EspProgramResult::InvalidFirmwareImage;
+  }
+
+  if (fileSize <= kDeflateHeaderSize)
+  {
+    setLastError("firmware.z too small");
+    reportStatus("BIN", "deflate too small");
+    return EspProgramResult::InvalidFirmwareImage;
+  }
+
+  FIL file = {};
+  const BenchSdResult openResult = sdCard_.openFile(path, &file);
+  if (openResult != BenchSdResult::Ok)
+  {
+    setLastError(openResult == BenchSdResult::CardMissing ? "microSD missing"
+                                                          : "failed to open firmware.z");
+    reportStatus("BIN", lastErrorText());
+    return openResult == BenchSdResult::CardMissing ? EspProgramResult::SdUnavailable
+                                                    : EspProgramResult::FileOpenFailed;
+  }
+
+  uint8_t header[kDeflateHeaderSize] = {0};
+  size_t bytesRead = 0;
+  const BenchSdResult readResult = sdCard_.readFile(&file, header, sizeof(header), &bytesRead);
+  sdCard_.closeFile(&file);
+  if (readResult != BenchSdResult::Ok || bytesRead != sizeof(header))
+  {
+    setLastError("failed to read firmware.z header");
+    reportStatus("BIN", "deflate header read fail");
+    return EspProgramResult::FileReadFailed;
+  }
+
+  if (memcmp(header, kDeflateMagic, sizeof(kDeflateMagic)) != 0)
+  {
+    setLastError("invalid firmware.z magic");
+    reportStatus("BIN", "deflate bad magic");
+    return EspProgramResult::InvalidFirmwareImage;
+  }
+
+  *rawSize = readLe32(&header[4]);
+  *compressedSize = readLe32(&header[8]);
+  memcpy(expectedMd5Hex, &header[12], 32);
+
+  if (*rawSize <= 0x10000U || *compressedSize == 0U ||
+      *compressedSize != (fileSize - kDeflateHeaderSize) ||
+      !isHexMd5(expectedMd5Hex))
+  {
+    setLastError("invalid firmware.z metadata");
+    reportStatus("BIN", "deflate bad metadata");
+    return EspProgramResult::InvalidFirmwareImage;
+  }
+
+  reportStatus("BIN", "deflate header ok");
+  return EspProgramResult::Success;
 }
 
 void Esp32Programmer::ensureProgrammerSerialReady()
@@ -313,6 +431,8 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
   const uint32_t baudCandidates[] = {
       BancSerial::kEspFlashBaud,
       BancSerial::kEspFallbackFlashBaud,
+      BancSerial::kEspSafeFlashBaud,
+      BancSerial::kEspLastResortFlashBaud,
       BancSerial::kEspBootloaderBaud,
   };
 
@@ -509,6 +629,238 @@ EspProgramResult Esp32Programmer::flashFromFileAtBaud(const char *path, uint32_t
   return result;
 }
 
+EspProgramResult Esp32Programmer::flashDeflateFromFile(const char *path,
+                                                       uint32_t rawSize,
+                                                       uint32_t compressedSize,
+                                                       const uint8_t expectedMd5Hex[32])
+{
+  const uint32_t baudCandidates[] = {
+      BancSerial::kEspFlashBaud,
+      BancSerial::kEspFallbackFlashBaud,
+      BancSerial::kEspSafeFlashBaud,
+      BancSerial::kEspLastResortFlashBaud,
+      BancSerial::kEspBootloaderBaud,
+  };
+
+  EspProgramResult lastResult = EspProgramResult::IoError;
+  uint32_t lastBaud = 0;
+
+  for (uint8_t i = 0; i < (sizeof(baudCandidates) / sizeof(baudCandidates[0])); ++i)
+  {
+    const uint32_t baudRate = baudCandidates[i];
+    if (baudRate == 0 || baudRate == lastBaud)
+    {
+      continue;
+    }
+
+    char detail[32];
+    snprintf(detail, sizeof(detail), "try %lu", static_cast<unsigned long>(baudRate));
+    reportStatus("BAUD", detail);
+
+    lastResult = flashDeflateFromFileAtBaud(path, rawSize, compressedSize, expectedMd5Hex, baudRate);
+    if (lastResult == EspProgramResult::Success)
+    {
+      return lastResult;
+    }
+
+    if (!shouldRetryAtLowerBaud(lastResult))
+    {
+      return lastResult;
+    }
+
+    lastBaud = baudRate;
+    delay(250);
+  }
+
+  return lastResult;
+}
+
+EspProgramResult Esp32Programmer::flashDeflateFromFileAtBaud(const char *path,
+                                                             uint32_t rawSize,
+                                                             uint32_t compressedSize,
+                                                             const uint8_t expectedMd5Hex[32],
+                                                             uint32_t baudRate)
+{
+  FIL file = {};
+  bool fileOpen = false;
+  EspProgramResult result = EspProgramResult::IoError;
+
+  do
+  {
+    loaderPort_.baud_rate = BancSerial::kEspBootloaderBaud;
+    reportStatus("ROM", "enter loader");
+    reportProgress(2);
+    const esp_loader_error_t connectResult = connectLoader();
+    if (connectResult == ESP_LOADER_ERROR_TIMEOUT)
+    {
+      char errorDetail[40];
+      snprintf(errorDetail, sizeof(errorDetail), "sync timeout err=%d", static_cast<int>(connectResult));
+      setLastError("bootloader sync timeout");
+      reportStatus(BancOptions::kUseEspFlasherStub ? "STUB" : "ROM", errorDetail);
+      result = EspProgramResult::SyncFailed;
+      break;
+    }
+    if (connectResult != ESP_LOADER_SUCCESS)
+    {
+      char errorDetail[40];
+      snprintf(errorDetail, sizeof(errorDetail), "connect failed err=%d", static_cast<int>(connectResult));
+      setLastError("bootloader connect failed");
+      reportStatus(BancOptions::kUseEspFlasherStub ? "STUB" : "ROM", errorDetail);
+      result = EspProgramResult::BootloaderEntryFailed;
+      break;
+    }
+
+    reportStatus(BancOptions::kUseEspFlasherStub ? "STUB" : "ROM", "connected");
+    reportProgress(6);
+
+    const esp_loader_error_t baudResult = increaseTransmissionRate(baudRate);
+    if (baudResult != ESP_LOADER_SUCCESS)
+    {
+      setLastError("baud change failed");
+      result = EspProgramResult::BootloaderEntryFailed;
+      break;
+    }
+
+    reportStatus("FILE", "open firmware.z");
+    const BenchSdResult openResult = sdCard_.openFile(path, &file);
+    if (openResult != BenchSdResult::Ok)
+    {
+      setLastError(openResult == BenchSdResult::CardMissing ? "microSD missing"
+                                                            : "failed to open firmware.z");
+      reportStatus("FILE", lastErrorText());
+      result = openResult == BenchSdResult::CardMissing ? EspProgramResult::SdUnavailable
+                                                        : EspProgramResult::FileOpenFailed;
+      break;
+    }
+    fileOpen = true;
+
+    uint8_t header[kDeflateHeaderSize] = {0};
+    size_t headerRead = 0;
+    const BenchSdResult headerResult = sdCard_.readFile(&file, header, sizeof(header), &headerRead);
+    if (headerResult != BenchSdResult::Ok || headerRead != sizeof(header))
+    {
+      setLastError("firmware.z header read failed");
+      reportStatus("FILE", "header read failed");
+      result = EspProgramResult::FileReadFailed;
+      break;
+    }
+
+    static uint8_t payload[16384];
+    const uint32_t blockSize = BancOptions::kUseEspFlasherStub ? 16384U : 4096U;
+    esp_loader_flash_deflate_cfg_t flashConfig = {
+        .offset = 0x00000000U,
+        .image_size = alignUp4(rawSize),
+        .compressed_size = compressedSize,
+        .block_size = blockSize,
+    };
+
+    reportStatus("ERASE", "prepare deflate");
+    reportProgress(8);
+    const esp_loader_error_t startResult = esp_loader_flash_deflate_start(&loader_, &flashConfig);
+    if (startResult != ESP_LOADER_SUCCESS)
+    {
+      char errorDetail[40];
+      snprintf(errorDetail, sizeof(errorDetail), "deflate start err=%d", static_cast<int>(startResult));
+      setLastError("deflate start failed");
+      reportStatus("FLASH", errorDetail);
+      result = EspProgramResult::FlashStartFailed;
+      break;
+    }
+
+    reportStatus("FLASH", "deflate start ok");
+    reportProgress(10);
+
+    uint32_t compressedWritten = 0;
+    while (compressedWritten < compressedSize)
+    {
+      const uint32_t remaining = compressedSize - compressedWritten;
+      const size_t request = remaining < blockSize ? static_cast<size_t>(remaining) : static_cast<size_t>(blockSize);
+      size_t bytesRead = 0;
+      const BenchSdResult readResult = sdCard_.readFile(&file, payload, request, &bytesRead);
+      if (readResult != BenchSdResult::Ok || bytesRead == 0)
+      {
+        char errorDetail[40];
+        snprintf(errorDetail, sizeof(errorDetail), "Z read err=%d", static_cast<int>(readResult));
+        setLastError("firmware.z read failed");
+        reportStatus("FILE", errorDetail);
+        result = EspProgramResult::FileReadFailed;
+        break;
+      }
+
+      const esp_loader_error_t writeResult =
+          esp_loader_flash_deflate_write(&loader_, &flashConfig, payload, static_cast<uint32_t>(bytesRead));
+      if (writeResult != ESP_LOADER_SUCCESS)
+      {
+        char errorDetail[56];
+        snprintf(errorDetail,
+                 sizeof(errorDetail),
+                 "deflate write err=%d at %lu",
+                 static_cast<int>(writeResult),
+                 static_cast<unsigned long>(compressedWritten));
+        setLastError("deflate write failed");
+        reportStatus("WRITE", errorDetail);
+        result = EspProgramResult::FlashWriteFailed;
+        break;
+      }
+
+      compressedWritten += static_cast<uint32_t>(bytesRead);
+      const uint32_t percent = 10U + ((compressedWritten * 84U) / compressedSize);
+      reportProgress(static_cast<uint8_t>(percent >= 98U ? 98U : percent));
+    }
+
+    if (result != EspProgramResult::IoError)
+    {
+      break;
+    }
+
+    reportStatus("VERIFY", "finish deflate");
+    esp_loader_error_t finishResult = esp_loader_flash_deflate_finish(&loader_, &flashConfig);
+    if (finishResult != ESP_LOADER_SUCCESS)
+    {
+      char errorDetail[40];
+      snprintf(errorDetail, sizeof(errorDetail), "deflate end err=%d", static_cast<int>(finishResult));
+      setLastError("deflate finish failed");
+      reportStatus("VERIFY", errorDetail);
+      result = EspProgramResult::IoError;
+      break;
+    }
+
+    reportStatus("VERIFY", "md5 known");
+    finishResult = esp_loader_flash_verify_known_md5(&loader_, 0x00000000U, alignUp4(rawSize), expectedMd5Hex);
+    if (finishResult == ESP_LOADER_SUCCESS)
+    {
+      reportProgress(100);
+      setLastError("flash complete");
+      reportStatus("VERIFY", "flash complete");
+      result = EspProgramResult::Success;
+    }
+    else if (finishResult == ESP_LOADER_ERROR_INVALID_MD5)
+    {
+      char errorDetail[40];
+      snprintf(errorDetail, sizeof(errorDetail), "md5 mismatch err=%d", static_cast<int>(finishResult));
+      setLastError("flash verify failed");
+      reportStatus("VERIFY", errorDetail);
+      result = EspProgramResult::FlashVerifyFailed;
+    }
+    else
+    {
+      char errorDetail[40];
+      snprintf(errorDetail, sizeof(errorDetail), "md5 err=%d", static_cast<int>(finishResult));
+      setLastError("flash verify failed");
+      reportStatus("VERIFY", errorDetail);
+      result = EspProgramResult::IoError;
+    }
+  } while (false);
+
+  if (fileOpen)
+  {
+    sdCard_.closeFile(&file);
+  }
+  esp_loader_deinit(&loader_);
+  releaseProgrammerSerial();
+  return result;
+}
+
 bool Esp32Programmer::shouldRetryAtLowerBaud(EspProgramResult result) const
 {
   switch (result)
@@ -535,6 +887,31 @@ bool Esp32Programmer::shouldRetryAtLowerBaud(EspProgramResult result) const
 uint32_t Esp32Programmer::alignUp4(uint32_t value)
 {
   return (value + 3U) & ~0x03U;
+}
+
+uint32_t Esp32Programmer::readLe32(const uint8_t *data)
+{
+  return static_cast<uint32_t>(data[0]) |
+         (static_cast<uint32_t>(data[1]) << 8) |
+         (static_cast<uint32_t>(data[2]) << 16) |
+         (static_cast<uint32_t>(data[3]) << 24);
+}
+
+bool Esp32Programmer::isHexMd5(const uint8_t md5Hex[32])
+{
+  for (uint8_t i = 0; i < 32; ++i)
+  {
+    const uint8_t value = md5Hex[i];
+    const bool isDigit = value >= '0' && value <= '9';
+    const bool isLowerHex = value >= 'a' && value <= 'f';
+    const bool isUpperHex = value >= 'A' && value <= 'F';
+    if (!isDigit && !isLowerHex && !isUpperHex)
+    {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 void Esp32Programmer::reportProgress(uint8_t percent)

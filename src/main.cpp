@@ -40,6 +40,7 @@ constexpr uint16_t kColorGreen = 0x07E0;
 constexpr uint16_t kColorYellow = 0xFFE0;
 constexpr uint16_t kColorCyan = 0x07FF;
 constexpr const char *kFirmwarePath = "/firmware.bin";
+constexpr const char *kCompressedFirmwarePath = "/firmware.z";
 constexpr const char *kLogPath = "/bench_log.txt";
 constexpr const char *kPowerCsvPath = "/power_debug.csv";
 constexpr const char *kFlashDiagPath = "/flash_diag.txt";
@@ -657,7 +658,8 @@ private:
     */
   void runFlashSequence()
   {
-    // The firmware file name is fixed by project convention: /firmware.bin.
+    // The preferred firmware file is /firmware.z (BZF1 + zlib stream). The raw
+    // /firmware.bin path remains supported as a safe fallback and for diagnosis.
     // The ESP32-C3 ROM bootloader entry is handled by esp-serial-flasher through
     // the configured BOOT/EN GPIO callbacks before UART sync.
     state_ = AutoState::WaitRemove;
@@ -665,8 +667,15 @@ private:
     resetFlashDiagnostics();
     BenchSdResult statResult;
     uint32_t imageSize = 0;
+    const char *selectedFirmwarePath = kCompressedFirmwarePath;
 
-    statResult = sdCard_.statFile(kFirmwarePath, &imageSize);
+    statResult = sdCard_.statFile(kCompressedFirmwarePath, &imageSize);
+    if (statResult != BenchSdResult::Ok)
+    {
+      selectedFirmwarePath = kFirmwarePath;
+      statResult = sdCard_.statFile(kFirmwarePath, &imageSize);
+    }
+
     if (statResult != BenchSdResult::Ok)
     {
       fail("E_SD", sdCard_.lastErrorText());
@@ -674,14 +683,18 @@ private:
     }
 
     char binLine[32];
-    snprintf(binLine, sizeof(binLine), "BIN %lu B", static_cast<unsigned long>(imageSize));
+    snprintf(binLine,
+             sizeof(binLine),
+             "%s %lu B",
+             selectedFirmwarePath == kCompressedFirmwarePath ? "Z" : "BIN",
+             static_cast<unsigned long>(imageSize));
     WeAct03_ShowStatus("FLASH", kColorYellow, binLine, "CONNECT ESP...", 0);
     logEvent("BIN", binLine);
 
     // FatFs is configured without file locking. Detailed SD logs are suspended
-    // only after the flasher announces that /firmware.bin is about to open.
+    // only after the flasher announces that the firmware payload is about to open.
     flashSdDetailLogsSuspended_ = false;
-    const EspProgramResult result = programmer_.programFirmwareFromSd(kFirmwarePath);
+    const EspProgramResult result = programmer_.programFirmwareFromSd(kFirmwarePath, kCompressedFirmwarePath);
     flashSdDetailLogsSuspended_ = false;
     flushFlashDiagnostics(result);
     if (result != EspProgramResult::Success)

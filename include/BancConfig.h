@@ -16,10 +16,9 @@ static constexpr bool kEnableSimulation = false;
 static constexpr bool kEnableSt7735 = true;
 static constexpr bool kEnableSdCard = true;
 static constexpr bool kEnableEspSerialFlasher = true;
-// Keep the ESP32-C3 programming path on the ROM serial bootloader for now.
-// The RAM stub is faster in theory, but the current embedded stub path fails on
-// this hardware/library combination before the ROM connection is established.
-static constexpr bool kUseEspFlasherStub = false;
+// Use the ESP32-C3 RAM flasher stub. This enables the fast programming path:
+// higher UART rates, larger blocks, deflate writes and faster MD5/readback.
+static constexpr bool kUseEspFlasherStub = true;
 // Keep this false while validating the real power stage so the bench stops on
 // bad rails instead of attempting to flash through a power fault.
 static constexpr bool kBypassRailValidationForFlashTest = false;
@@ -113,8 +112,10 @@ namespace BancSerial
 {
 static constexpr unsigned long kDebugBaud = 115200;
 static constexpr unsigned long kEspBootloaderBaud = 115200;
-static constexpr unsigned long kEspFlashBaud = 921600;
-static constexpr unsigned long kEspFallbackFlashBaud = 460800;
+static constexpr unsigned long kEspFlashBaud = 2000000;
+static constexpr unsigned long kEspFallbackFlashBaud = 1500000;
+static constexpr unsigned long kEspSafeFlashBaud = 921600;
+static constexpr unsigned long kEspLastResortFlashBaud = 460800;
 static constexpr unsigned long kRs485BmsBaud = 9600;
 static constexpr unsigned long kRs485ExtBaud = 9600;
 }
