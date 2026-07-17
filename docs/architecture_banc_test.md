@@ -26,7 +26,7 @@ Orchestration principale :
 Responsable de :
 
 - `POWER_42V_EN`
-- coupure high-side `42 V`
+- coupure high-side `42 V` nominale
 - coupure en fin de sequence ou en defaut
 
 ### `BenchMeasurements`
@@ -83,7 +83,7 @@ Utilitaires :
 ## Choix d'implementation initiaux
 
 - code modulaire comme le projet `tapis chauffant`
-- point d'entree `app_entry.cpp` minimal
+- point d'entree `main.cpp` minimal
 - etats lisibles et courts
 - mode simulation actif dans cette premiere revision
 - flash `ESP32-C3` prepare, puis complete dans une revision suivante

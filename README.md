@@ -3,7 +3,7 @@
 Projet PlatformIO pour carte de banc basee sur `STM32H743VIT6` destinee a :
 
 - programmer une carte `tapis chauffant` via `UART0` de l'`ESP32-C3`
-- piloter l'alimentation de test `42 V`
+- piloter l'alimentation de test `42 V` nominale avec plage acceptee `39-41 V`
 - verifier les rails `12 V` et `3.3 V`
 - tester les bus `RS485` BMS et `RS485` externe
 - tester la sortie tapis avec une charge legere
@@ -14,25 +14,67 @@ Le projet est initialise comme base de travail modulaire. Les futures fonctions 
 
 ## Structure
 
-- `src/app_entry.cpp` : point d'entree minimal
+- `src/main.cpp` : point d'entree minimal
 - `include/BancConfig.h` : configuration materielle et seuils
 - `lib/BancTestBenchApp` : orchestration globale
 - `lib/Esp32Programmer` : logique d'entree bootloader et base du futur flasher
 - `lib/ModbusLib` : bibliotheque Modbus reprise du projet tapis chauffant
 - `docs/` : documentation initiale et algorithme de programmation ESP32-C3
 
-## Etat initial
+## Etat actuel
 
-Cette premiere version fournit :
+La version active du banc fournit :
 
 - le squelette PlatformIO STM32
-- l'architecture logicielle modulaire
-- le pilotage de base des etats du banc
-- les abstractions alimentation / mesures / RS485 / affichage
-- la base de l'algorithme de programmation `ESP32-C3`
-- la documentation initiale
+- l'application auto de validation alim dans `src/main.cpp`
+- la sequence de puissance 1->7 :
+- detection carte
+- `POWER_42V_EN = OFF`
+- verification `12 V` / `3.3 V` proches de `0 V`
+- activation `42 V`
+- attente de rampe / stabilisation
+- validation des rails
+- coupure immediate si hors tolerance
+- la mesure ADC des rails avec conversion en volts
+- l'integration ecran WeAct
+- l'integration microSD en `SDMMC1`
+- la sequence de programmation `ESP32-C3` preparee mais non chainee a la sequence active
 
-Le televersement complet du binaire ESP32 n'est pas encore finalise dans cette revision : la classe `Esp32Programmer` prepare l'entree en bootloader et la synchro serie, et la suite sera branchee sur `esp-serial-flasher`.
+Le projet contient encore des modules legacy (`BancTestBenchApp`, `BenchDisplay`, `BenchBmsSimulator`) mais le firmware actif compile autour de `src/main.cpp`.
+
+## Sequence flash preparee
+
+Le code de flash ESP32-C3 est present et compile :
+
+- firmware attendu : `/firmware.bin` a la racine de la microSD
+- entree bootloader ESP32-C3 via `BOOT` et `EN`
+- transfert UART0 via `esp-serial-flasher`
+- progression et erreurs journalisees par callbacks
+
+Cette sequence n'est pas lancee apres la validation alim. Le flag
+`BancOptions::kEnableAutoFlashAfterPowerValidation` reste a `false` dans
+`include/BancConfig.h`. Tant que ce flag reste desactive, le banc s'arrete a la
+sequence 1->7 avec verdict `PASS/FAIL` puissance.
+
+## Logs et debug
+
+Le banc enregistre automatiquement sur la microSD :
+
+- `/bench_log.txt` : log texte horodate par `millis()`
+- `/power_debug.csv` : log CSV avec :
+- etape de sequence
+- presence carte
+- etat power on/off
+- ADC bruts `12 V`, `3.3 V`, courant
+- tensions reconstruites
+- note de debug
+
+Ces logs servent a distinguer :
+
+- un vrai defaut hardware
+- une mauvaise calibration ADC
+- un probleme de sequence d'alimentation
+- un probleme de carte absente / retiree
 
 ## Commandes serie utiles
 

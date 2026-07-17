@@ -1,0 +1,13 @@
+{
+  "name": "WeActExact03",
+  "version": "0.0.1",
+  "build": {
+    "srcDir": ".",
+    "includeDir": "Inc",
+    "srcFilter": [
+      "+<Src/*.c>",
+      "+<Src/*.cpp>",
+      "+<Drivers/BSP/ST7735/*.c>"
+    ]
+  }
+}

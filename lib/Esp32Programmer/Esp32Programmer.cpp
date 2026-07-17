@@ -52,8 +52,15 @@ void Esp32Programmer::setProgressCallback(EspFlashProgressCallback callback, voi
   progressContext_ = context;
 }
 
+void Esp32Programmer::setStatusCallback(EspFlashStatusCallback callback, void *context)
+{
+  statusCallback_ = callback;
+  statusContext_ = context;
+}
+
 bool Esp32Programmer::enterBootloader()
 {
+  reportStatus("BOOT", "enter bootloader");
   ensureProgrammerSerialReady();
 
   // ESP32-C3 enters ROM serial bootloader when GPIO9 is held low at reset.
@@ -67,12 +74,14 @@ bool Esp32Programmer::enterBootloader()
   delay(BancTimeouts::kBootloaderPostResetMs);
 
   drainInput(40);
+  reportStatus("BOOT", "bootloader pulse sent");
   releaseProgrammerSerial();
   return true;
 }
 
 bool Esp32Programmer::resetIntoApplication()
 {
+  reportStatus("BOOT", "reset application");
   setBootAsserted(false);
   delay(10);
 
@@ -85,6 +94,7 @@ bool Esp32Programmer::resetIntoApplication()
 
 bool Esp32Programmer::sync()
 {
+  reportStatus("SYNC", "manual sync");
   ensureProgrammerSerialReady();
 
   uint8_t payload[36];
@@ -112,6 +122,7 @@ EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *path)
 {
   reportProgress(0);
   setLastError("");
+  reportStatus("CHECK", "validate sd");
 
   if (!BancOptions::kEnableSdCard)
   {
@@ -124,28 +135,109 @@ EspProgramResult Esp32Programmer::programFirmwareFromSd(const char *path)
   if (sdResult == BenchSdResult::CardMissing)
   {
     setLastError("microSD missing");
+    reportStatus("CHECK", "microSD missing");
     return EspProgramResult::SdUnavailable;
   }
 
   if (sdResult != BenchSdResult::Ok)
   {
     setLastError("firmware BIN missing");
+    reportStatus("CHECK", "firmware missing");
     return EspProgramResult::FirmwareMissing;
   }
 
   if (imageSize == 0)
   {
     setLastError("firmware BIN empty");
+    reportStatus("CHECK", "firmware empty");
     return EspProgramResult::FirmwareMissing;
+  }
+
+  char detail[48];
+  snprintf(detail, sizeof(detail), "bin size %lu", static_cast<unsigned long>(imageSize));
+  reportStatus("CHECK", detail);
+  reportProgress(1);
+
+  const EspProgramResult imageResult = validateMergedFirmwareImage(path, imageSize);
+  if (imageResult != EspProgramResult::Success)
+  {
+    return imageResult;
   }
 
   if (!BancOptions::kEnableEspSerialFlasher)
   {
     setLastError("serial flasher disabled");
+    reportStatus("CHECK", "serial flasher disabled");
     return EspProgramResult::StubNotIntegrated;
   }
 
+  reportStatus("FLOW", "enter flashFromFile");
   return flashFromFile(path, imageSize);
+}
+
+EspProgramResult Esp32Programmer::validateMergedFirmwareImage(const char *path, uint32_t imageSize)
+{
+  static constexpr uint32_t kPartitionTableOffset = 0x8000U;
+  static constexpr uint32_t kApplicationOffset = 0x10000U;
+  static constexpr uint8_t kEspImageMagic = 0xE9U;
+
+  if (imageSize <= (kApplicationOffset + 1U))
+  {
+    setLastError("firmware.bin too small for merged image");
+    reportStatus("BIN", "too small for merged");
+    return EspProgramResult::InvalidFirmwareImage;
+  }
+
+  FIL file = {};
+  const BenchSdResult openResult = sdCard_.openFile(path, &file);
+  if (openResult != BenchSdResult::Ok)
+  {
+    setLastError(openResult == BenchSdResult::CardMissing ? "microSD missing"
+                                                          : "failed to open BIN");
+    reportStatus("BIN", lastErrorText());
+    return openResult == BenchSdResult::CardMissing ? EspProgramResult::SdUnavailable
+                                                    : EspProgramResult::FileOpenFailed;
+  }
+
+  uint8_t header[2] = {0};
+  UINT bytesRead = 0;
+  EspProgramResult result = EspProgramResult::Success;
+
+  if (f_lseek(&file, 0U) != FR_OK ||
+      f_read(&file, header, 1U, &bytesRead) != FR_OK ||
+      bytesRead != 1U ||
+      header[0] != kEspImageMagic)
+  {
+    setLastError("missing ESP bootloader at 0x0000");
+    reportStatus("BIN", "no bootloader at 0x0000");
+    result = EspProgramResult::InvalidFirmwareImage;
+  }
+  else if (f_lseek(&file, kPartitionTableOffset) != FR_OK ||
+           f_read(&file, header, 2U, &bytesRead) != FR_OK ||
+           bytesRead != 2U ||
+           header[0] != 0xAAU ||
+           header[1] != 0x50U)
+  {
+    setLastError("missing partition table at 0x8000");
+    reportStatus("BIN", "no partition at 0x8000");
+    result = EspProgramResult::InvalidFirmwareImage;
+  }
+  else if (f_lseek(&file, kApplicationOffset) != FR_OK ||
+           f_read(&file, header, 1U, &bytesRead) != FR_OK ||
+           bytesRead != 1U ||
+           header[0] != kEspImageMagic)
+  {
+    setLastError("firmware.bin is not merged flash image");
+    reportStatus("BIN", "no app at 0x10000");
+    result = EspProgramResult::InvalidFirmwareImage;
+  }
+  else
+  {
+    reportStatus("BIN", "merged image ok");
+  }
+
+  sdCard_.closeFile(&file);
+  return result;
 }
 
 void Esp32Programmer::ensureProgrammerSerialReady()
@@ -160,44 +252,119 @@ void Esp32Programmer::releaseProgrammerSerial()
 
 esp_loader_error_t Esp32Programmer::connectLoader()
 {
-  esp_loader_connect_args_t connectArgs = ESP_LOADER_CONNECT_DEFAULT();
-  RETURN_ON_ERROR(esp_loader_init_uart(&loader_, &loaderPort_.port));
+  esp_loader_connect_args_t connectArgs = {
+      .sync_timeout = BancTimeouts::kSyncTimeoutMs,
+      .trials = 3,
+  };
+  reportStatus("ROM", "init uart");
+  const esp_loader_error_t initResult = esp_loader_init_uart(&loader_, &loaderPort_.port);
+  if (initResult != ESP_LOADER_SUCCESS)
+  {
+    char errorDetail[40];
+    snprintf(errorDetail, sizeof(errorDetail), "init uart err=%d", static_cast<int>(initResult));
+    reportStatus("ROM", errorDetail);
+    return initResult;
+  }
+  reportStatus("ROM", "uart ok");
+  if (BancOptions::kUseEspFlasherStub)
+  {
+    reportStatus("STUB", "connect + upload");
+    return esp_loader_connect_with_stub(&loader_, &connectArgs);
+  }
+
+  reportStatus("ROM", "connect");
   return esp_loader_connect(&loader_, &connectArgs);
+}
+
+esp_loader_error_t Esp32Programmer::increaseTransmissionRate()
+{
+  if (BancSerial::kEspFlashBaud <= BancSerial::kEspBootloaderBaud)
+  {
+    reportStatus("BAUD", "keep 115200");
+    return ESP_LOADER_SUCCESS;
+  }
+
+  char detail[32];
+  snprintf(detail, sizeof(detail), "set %lu", static_cast<unsigned long>(BancSerial::kEspFlashBaud));
+  reportStatus("BAUD", detail);
+
+  const esp_loader_error_t result = BancOptions::kUseEspFlasherStub
+                                        ? esp_loader_change_transmission_rate_stub(&loader_,
+                                                                                   BancSerial::kEspBootloaderBaud,
+                                                                                   BancSerial::kEspFlashBaud)
+                                        : esp_loader_change_transmission_rate(&loader_,
+                                                                              BancSerial::kEspFlashBaud);
+  if (result != ESP_LOADER_SUCCESS)
+  {
+    snprintf(detail, sizeof(detail), "baud err=%d", static_cast<int>(result));
+    reportStatus("BAUD", detail);
+  }
+  else
+  {
+    snprintf(detail, sizeof(detail), "ok %lu", static_cast<unsigned long>(BancSerial::kEspFlashBaud));
+    reportStatus("BAUD", detail);
+  }
+
+  return result;
 }
 
 EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t imageSize)
 {
   FIL file = {};
-  const BenchSdResult openResult = sdCard_.openFile(path, &file);
-  if (openResult != BenchSdResult::Ok)
-  {
-    setLastError(openResult == BenchSdResult::CardMissing ? "microSD missing"
-                                                          : "failed to open BIN");
-    return openResult == BenchSdResult::CardMissing ? EspProgramResult::SdUnavailable
-                                                    : EspProgramResult::FileOpenFailed;
-  }
+  bool fileOpen = false;
 
   EspProgramResult result = EspProgramResult::IoError;
-  ensureProgrammerSerialReady();
 
   do
   {
+    reportStatus("ROM", "enter loader");
+    reportProgress(2);
     const esp_loader_error_t connectResult = connectLoader();
     if (connectResult == ESP_LOADER_ERROR_TIMEOUT)
     {
+      char errorDetail[40];
+      snprintf(errorDetail, sizeof(errorDetail), "sync timeout err=%d", static_cast<int>(connectResult));
       setLastError("bootloader sync timeout");
+      reportStatus("ROM", errorDetail);
       result = EspProgramResult::SyncFailed;
       break;
     }
     if (connectResult != ESP_LOADER_SUCCESS)
     {
+      char errorDetail[40];
+      snprintf(errorDetail, sizeof(errorDetail), "connect failed err=%d", static_cast<int>(connectResult));
       setLastError("bootloader connect failed");
+      reportStatus(BancOptions::kUseEspFlasherStub ? "STUB" : "ROM", errorDetail);
       result = EspProgramResult::BootloaderEntryFailed;
       break;
     }
 
+    reportStatus(BancOptions::kUseEspFlasherStub ? "STUB" : "ROM", "connected");
+    reportProgress(6);
+
+    const esp_loader_error_t baudResult = increaseTransmissionRate();
+    if (baudResult != ESP_LOADER_SUCCESS)
+    {
+      setLastError("baud change failed");
+      result = EspProgramResult::BootloaderEntryFailed;
+      break;
+    }
+
+    reportStatus("FILE", "open firmware");
+    const BenchSdResult openResult = sdCard_.openFile(path, &file);
+    if (openResult != BenchSdResult::Ok)
+    {
+      setLastError(openResult == BenchSdResult::CardMissing ? "microSD missing"
+                                                            : "failed to open BIN");
+      reportStatus("FILE", lastErrorText());
+      result = openResult == BenchSdResult::CardMissing ? EspProgramResult::SdUnavailable
+                                                        : EspProgramResult::FileOpenFailed;
+      break;
+    }
+    fileOpen = true;
+
     constexpr uint32_t kFlashOffset = 0x00000000U;
-    constexpr uint32_t kFlashBlockSize = 1024U;
+    constexpr uint32_t kFlashBlockSize = BancOptions::kUseEspFlasherStub ? 4096U : 1024U;
     uint8_t payload[kFlashBlockSize] = {0};
 
     esp_loader_flash_cfg_t flashConfig = {
@@ -207,13 +374,21 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
         .skip_verify = false,
     };
 
+    reportStatus("ERASE", "prepare flash");
+    reportProgress(8);
     const esp_loader_error_t startResult = esp_loader_flash_start(&loader_, &flashConfig);
     if (startResult != ESP_LOADER_SUCCESS)
     {
+      char errorDetail[40];
+      snprintf(errorDetail, sizeof(errorDetail), "flash start err=%d", static_cast<int>(startResult));
       setLastError("flash start failed");
+      reportStatus("FLASH", errorDetail);
       result = EspProgramResult::FlashStartFailed;
       break;
     }
+
+    reportStatus("FLASH", "flash start ok");
+    reportProgress(10);
 
     uint32_t totalBytesWritten = 0;
     while (true)
@@ -223,28 +398,39 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
       const BenchSdResult readResult = sdCard_.readFile(&file, payload, sizeof(payload), &bytesRead);
       if (readResult != BenchSdResult::Ok)
       {
+        char errorDetail[40];
+        snprintf(errorDetail, sizeof(errorDetail), "BIN read err=%d", static_cast<int>(readResult));
         setLastError("BIN read failed");
+        reportStatus("FILE", errorDetail);
         result = EspProgramResult::FileReadFailed;
         break;
       }
 
       if (bytesRead == 0)
       {
+        reportStatus("VERIFY", "finish + md5");
         const esp_loader_error_t finishResult = esp_loader_flash_finish(&loader_, &flashConfig);
         if (finishResult == ESP_LOADER_SUCCESS)
         {
           reportProgress(100);
           setLastError("flash complete");
+          reportStatus("VERIFY", "flash complete");
           result = EspProgramResult::Success;
         }
         else if (finishResult == ESP_LOADER_ERROR_INVALID_MD5)
         {
+          char errorDetail[40];
+          snprintf(errorDetail, sizeof(errorDetail), "md5 mismatch err=%d", static_cast<int>(finishResult));
           setLastError("flash verify failed");
+          reportStatus("VERIFY", errorDetail);
           result = EspProgramResult::FlashVerifyFailed;
         }
         else
         {
+          char errorDetail[40];
+          snprintf(errorDetail, sizeof(errorDetail), "finish failed err=%d", static_cast<int>(finishResult));
           setLastError("flash finish failed");
+          reportStatus("VERIFY", errorDetail);
           result = EspProgramResult::IoError;
         }
         break;
@@ -254,18 +440,28 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
           esp_loader_flash_write(&loader_, &flashConfig, payload, static_cast<uint32_t>(bytesRead));
       if (writeResult != ESP_LOADER_SUCCESS)
       {
+        char errorDetail[48];
+        snprintf(errorDetail,
+                 sizeof(errorDetail),
+                 "write failed err=%d at %lu",
+                 static_cast<int>(writeResult),
+                 static_cast<unsigned long>(totalBytesWritten));
         setLastError("flash write failed");
+        reportStatus("WRITE", errorDetail);
         result = EspProgramResult::FlashWriteFailed;
         break;
       }
 
       totalBytesWritten += static_cast<uint32_t>(bytesRead);
-      const uint32_t percent = imageSize == 0 ? 0U : (totalBytesWritten * 100U) / imageSize;
+      const uint32_t percent = imageSize == 0 ? 10U : 10U + ((totalBytesWritten * 88U) / imageSize);
       reportProgress(static_cast<uint8_t>(percent >= 100U ? 99U : percent));
     }
   } while (false);
 
-  sdCard_.closeFile(&file);
+  if (fileOpen)
+  {
+    sdCard_.closeFile(&file);
+  }
   esp_loader_deinit(&loader_);
   releaseProgrammerSerial();
   return result;
@@ -282,6 +478,14 @@ void Esp32Programmer::reportProgress(uint8_t percent)
   if (progressCallback_ != nullptr)
   {
     progressCallback_(percent, progressContext_);
+  }
+}
+
+void Esp32Programmer::reportStatus(const char *stage, const char *detail)
+{
+  if (statusCallback_ != nullptr)
+  {
+    statusCallback_(stage, detail, statusContext_);
   }
 }
 
@@ -321,6 +525,8 @@ const char *Esp32Programmer::resultToString(EspProgramResult result)
     return "FlashWriteFailed";
   case EspProgramResult::FlashVerifyFailed:
     return "FlashVerifyFailed";
+  case EspProgramResult::InvalidFirmwareImage:
+    return "InvalidFirmwareImage";
   case EspProgramResult::IoError:
   default:
     return "IoError";

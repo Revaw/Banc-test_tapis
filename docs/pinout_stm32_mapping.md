@@ -36,16 +36,16 @@ Le mapping ci-dessous est base sur :
 | `RS485_BMS_RX` | `PA3` | UART soft-map STM32 | confirme | net `RS485_RO` |
 | `RS485_EXT_TX` | `PD8` | UART soft-map STM32 | confirme | net `RS485_DI2` |
 | `RS485_EXT_RX` | `PB15` | UART soft-map STM32 | confirme | net `RS485_RO2` |
-| `RS485_BMS_DE_RE` | `PB2` | GPIO | confirme | direction transceiver BMS |
+| `RS485_BMS_DE_RE` | `PB0` | GPIO | confirme | direction transceiver BMS, net `RS485_RE_DE` |
 | `RS485_EXT_DE_RE` | `PB1` | GPIO | confirme | direction transceiver externe |
-| `POWER_42V_EN` | `PA5` | GPIO | confirme | commande high-side 42 V |
+| `POWER_42V_EN` | `PA0` | GPIO | confirme | commande high-side 42 V nominale, net `PILOTAGE_ALIM` |
 | `POWER_42V_GOOD` | `non cable` | - | absent du schema | firmware traite ce retour comme optionnel |
 | `ESP_BOOT_EN` | `PA7` | GPIO | confirme | commande `GPIO9/BOOT` ESP32-C3 via `Q4` |
-| `ESP_RESET_EN` | `PA2` | GPIO | confirme | commande `EN` ESP32-C3 via `Q3` |
+| `ESP_RESET_EN` | `PA5` | GPIO | confirme | commande `EN` ESP32-C3 via `Q3` |
 | `PRESENCE_CARTE` | `PC5` | GPIO | confirme | detection presence carte par `R9/C6` |
 | `MEAS_12V` | `PC1` | ADC | confirme | mesure rail 12 V |
-| `MEAS_3V3` | `PC4` | ADC | confirme | mesure rail 3.3 V |
-| `MEAS_PUISSANCE` | `PC2` | ADC | confirme | mesure sortie tapis / puissance |
+| `MEAS_3V3` | `PC2` / `PC2_C` | ADC | confirme | mesure rail 3.3 V |
+| `MEAS_PUISSANCE` | `PC0` | ADC | confirme | mesure sortie tapis / puissance |
 
 ## Ecran ST7735 onboard
 

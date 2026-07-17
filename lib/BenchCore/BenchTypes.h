@@ -1,8 +1,21 @@
+/**
+  ******************************************************************************
+  * @file    BenchTypes.h
+  * @brief   Common bench state, error and measurement types.
+  ******************************************************************************
+  */
+
 #ifndef BENCH_TYPES_H
 #define BENCH_TYPES_H
 
+/* Includes ------------------------------------------------------------------*/
 #include <Arduino.h>
 
+/* Exported types ------------------------------------------------------------*/
+/**
+  * @brief  High-level states used by the original full bench state-machine.
+  * @note   The active auto firmware in src/main.cpp has its own smaller enum.
+  */
 enum class BenchState : uint8_t
 {
   Ready,
@@ -18,6 +31,9 @@ enum class BenchState : uint8_t
   Fail
 };
 
+/**
+  * @brief  Stable error identifiers shown on display and in logs.
+  */
 enum class BenchError : uint8_t
 {
   None,
@@ -34,14 +50,27 @@ enum class BenchError : uint8_t
   E_SD
 };
 
+/**
+  * @brief  One coherent measurement sample.
+  *
+  * It carries both reconstructed values and raw ADC counts so a failed test can
+  * be debugged after the SD card is removed.
+  */
 struct BenchMeasurementsSnapshot
 {
   bool cardPresent = false;
   float rail12V = 0.0f;
   float rail3V3 = 0.0f;
   float heaterCurrentMa = 0.0f;
+  uint16_t raw12VAdc = 0;
+  uint16_t raw3V3Adc = 0;
+  uint16_t rawHeaterAdc = 0;
 };
 
+/* Exported functions --------------------------------------------------------*/
+/**
+  * @brief  Convert a BenchState value to display/log text.
+  */
 inline const char *benchStateToString(BenchState state)
 {
   switch (state)
@@ -73,6 +102,9 @@ inline const char *benchStateToString(BenchState state)
   }
 }
 
+/**
+  * @brief  Convert a BenchError value to display/log text.
+  */
 inline const char *benchErrorToString(BenchError error)
 {
   switch (error)
@@ -107,4 +139,3 @@ inline const char *benchErrorToString(BenchError error)
 }
 
 #endif
-

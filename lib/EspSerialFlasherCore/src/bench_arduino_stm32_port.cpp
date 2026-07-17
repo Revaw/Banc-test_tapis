@@ -16,7 +16,9 @@ void startSerialTransport(bench_arduino_stm32_port_t *port)
     return;
   }
 
-  if (port->shares_debug_port && port->debug_serial != nullptr && !port->debug_serial_suspended)
+  const bool serialIsDebug = port->serial == port->debug_serial;
+  if (port->shares_debug_port && !serialIsDebug &&
+      port->debug_serial != nullptr && !port->debug_serial_suspended)
   {
     port->debug_serial->flush();
     port->debug_serial->end();
@@ -25,7 +27,10 @@ void startSerialTransport(bench_arduino_stm32_port_t *port)
 
   if (!port->serial_active)
   {
-    port->serial->begin(port->baud_rate);
+    if (!serialIsDebug)
+    {
+      port->serial->begin(port->baud_rate);
+    }
     port->serial_active = true;
   }
 }
@@ -37,7 +42,8 @@ void stopSerialTransport(bench_arduino_stm32_port_t *port)
     return;
   }
 
-  if (port->serial != nullptr && port->serial_active)
+  const bool serialIsDebug = port->serial == port->debug_serial;
+  if (port->serial != nullptr && port->serial_active && !serialIsDebug)
   {
     port->serial->flush();
     port->serial->end();
@@ -109,6 +115,11 @@ static void bench_uart_enter_bootloader(esp_loader_port_t *base)
   bench_arduino_stm32_port_t *port = container_of(base, bench_arduino_stm32_port_t, port);
   startSerialTransport(port);
 
+  while (port->serial != nullptr && port->serial->available() > 0)
+  {
+    port->serial->read();
+  }
+
   drivePin(port->boot_drive_pin, true, port->boot_assert_high);
   delay(10);
 
@@ -117,6 +128,11 @@ static void bench_uart_enter_bootloader(esp_loader_port_t *base)
 
   drivePin(port->reset_drive_pin, false, port->reset_assert_high);
   delay(BancTimeouts::kBootloaderPostResetMs);
+
+  while (port->serial != nullptr && port->serial->available() > 0)
+  {
+    port->serial->read();
+  }
 }
 
 static void bench_uart_reset_target(esp_loader_port_t *base)
@@ -168,9 +184,13 @@ static esp_loader_error_t bench_uart_change_rate(esp_loader_port_t *base, uint32
     return ESP_LOADER_ERROR_FAIL;
   }
 
+  const bool serialIsDebug = port->serial == port->debug_serial;
   port->serial->flush();
-  port->serial->end();
   port->baud_rate = baudrate;
+  if (!serialIsDebug)
+  {
+    port->serial->end();
+  }
   port->serial->begin(port->baud_rate);
   port->serial_active = true;
   return ESP_LOADER_SUCCESS;
@@ -204,9 +224,33 @@ static esp_loader_error_t bench_uart_read(esp_loader_port_t *base,
     return ESP_LOADER_ERROR_FAIL;
   }
 
-  port->serial->setTimeout(timeout);
-  const size_t received = port->serial->readBytes(reinterpret_cast<char *>(data), size);
-  return received == size ? ESP_LOADER_SUCCESS : ESP_LOADER_ERROR_TIMEOUT;
+  const uint32_t startMs = millis();
+  uint16_t received = 0;
+  while (received < size)
+  {
+    while (port->serial->available() > 0 && received < size)
+    {
+      const int value = port->serial->read();
+      if (value >= 0)
+      {
+        data[received++] = static_cast<uint8_t>(value);
+      }
+    }
+
+    if (received >= size)
+    {
+      return ESP_LOADER_SUCCESS;
+    }
+
+    if (timeout == 0 || static_cast<uint32_t>(millis() - startMs) >= timeout)
+    {
+      return ESP_LOADER_ERROR_TIMEOUT;
+    }
+
+    delay(1);
+  }
+
+  return ESP_LOADER_SUCCESS;
 }
 
 const esp_loader_port_ops_t bench_arduino_stm32_uart_ops = {

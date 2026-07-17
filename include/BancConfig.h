@@ -11,12 +11,33 @@ static constexpr const char *kVersion = BENCH_PROJECT_VERSION;
 
 namespace BancOptions
 {
-// Simulation remains enabled for the first scaffold revision so the state
-// machine can be exercised before all IO is wired on the bench.
-static constexpr bool kEnableSimulation = true;
+// Global feature switches for the active auto bench application.
+static constexpr bool kEnableSimulation = false;
 static constexpr bool kEnableSt7735 = true;
 static constexpr bool kEnableSdCard = true;
 static constexpr bool kEnableEspSerialFlasher = true;
+// Keep the ESP32-C3 programming path on the ROM serial bootloader for now.
+// The RAM stub is faster in theory, but the current embedded stub path fails on
+// this hardware/library combination before the ROM connection is established.
+static constexpr bool kUseEspFlasherStub = false;
+// Keep this false while validating the real power stage so the bench stops on
+// bad rails instead of attempting to flash through a power fault.
+static constexpr bool kBypassRailValidationForFlashTest = false;
+// Enforces the requested 1->7 bring-up sequence:
+// card detect, 42 V off, rails low check, enable 42 V, ramp, stabilize, cut on fault.
+static constexpr bool kEnforcePowerRampSequence = true;
+// Residual voltages can be present on the unpowered tapis board because of
+// leakage, filters or signal backfeed. Keep the OFF-state precheck as a log-only
+// diagnostic; the pass/fail decision is made on the powered 12 V and 3.3 V rails.
+static constexpr bool kFailOnOffStateResidualRails = false;
+// When the powered rails are valid, automatically program the ESP32-C3 from
+// `/firmware.bin` stored at the root of the onboard microSD card.
+static constexpr bool kEnableAutoFlashAfterPowerValidation = true;
+// Diagnostic-only mode for hardware measurements with a multimeter.
+// When true, the firmware keeps POWER_42V_EN asserted continuously and bypasses
+// the normal automatic 1->7 safety sequence. Set back to false after measuring
+// the 42 V nominal output and the tapis 12 V / 3.3 V rails.
+static constexpr bool kForcePowerOnForMultimeter = false;
 }
 
 namespace BancPins
@@ -33,18 +54,18 @@ static constexpr PinName kBmsUartRx = PA_3;
 static constexpr PinName kExtUartTx = PD_8;
 static constexpr PinName kExtUartRx = PB_15;
 
-static constexpr int kPower42VEnable = PA5;
+static constexpr int kPower42VEnable = PA0;
 static constexpr int kPower42VGood = -1;
 
 static constexpr int kEspBootDrive = PA7;
-static constexpr int kEspResetDrive = PA2;
+static constexpr int kEspResetDrive = PA5;
 
 static constexpr int kPresencePgnd = PC5;
 static constexpr int kMeasure12V = PC1;
-static constexpr int kMeasure3V3 = PC4;
-static constexpr int kMeasureHeaterCurrent = PC_2;
+static constexpr int kMeasure3V3 = PC2_C;
+static constexpr int kMeasureHeaterCurrent = PC0;
 
-static constexpr int kBmsDeRe = PB2;
+static constexpr int kBmsDeRe = PB0;
 static constexpr int kExtDeRe = PB1;
 
 // Ecran ST7735 onboard:
@@ -92,13 +113,15 @@ namespace BancSerial
 {
 static constexpr unsigned long kDebugBaud = 115200;
 static constexpr unsigned long kEspBootloaderBaud = 115200;
+static constexpr unsigned long kEspFlashBaud = 460800;
 static constexpr unsigned long kRs485BmsBaud = 9600;
 static constexpr unsigned long kRs485ExtBaud = 9600;
 }
 
 namespace BancTimeouts
 {
-static constexpr unsigned long kPowerRampMs = 1500;
+static constexpr unsigned long kPowerRampMs = 500;
+static constexpr unsigned long kPowerPrecheckSettleMs = 250;
 static constexpr unsigned long kBootloaderResetLowMs = 60;
 static constexpr unsigned long kBootloaderPostResetMs = 120;
 static constexpr unsigned long kSyncTimeoutMs = 800;
@@ -108,22 +131,32 @@ static constexpr unsigned long kApplicationBootMs = 1200;
 
 namespace BancThresholds
 {
-static constexpr float kRail12VMin = 10.8f;
-static constexpr float kRail12VMax = 13.2f;
-static constexpr float kRail3V3Min = 3.15f;
-static constexpr float kRail3V3Max = 3.45f;
+// Electrical acceptance window requested for the bench power validation.
+// The input path is named 42 V in the project, but the accepted measured range
+// for the current hardware validation is 39 V to 41 V.
+static constexpr float kInputSupplyMin = 39.0f;
+static constexpr float kInputSupplyMax = 41.0f;
+static constexpr float kRail12VMin = 11.8f;
+static constexpr float kRail12VMax = 12.2f;
+static constexpr float kRail3V3Min = 3.22f;
+static constexpr float kRail3V3Max = 3.35f;
+static constexpr float kRail12VOffMax = 0.6f;
+static constexpr float kRail3V3OffMax = 0.25f;
 static constexpr float kHeaterCurrentOnMa = 100.0f;
 static constexpr float kHeaterCurrentOffMaxMa = 10.0f;
 }
 
 namespace BancCalibration
 {
-// Example ADC scaling values. These must be adapted to the final resistor
-// dividers on the real bench hardware.
+// ADC scaling derived from the current bench schematic:
+// - MESURE_12V: R60 || R59 = 50k high side, R62 = 10k low side, R63 is only
+//   a series filter resistor for the ADC input, so scale = (50k + 10k) / 10k.
+// - MESURE_3V3: R57 = 10k high side and R58 = 10k low side, so the ADC sees
+//   half of the real 3.3 V rail and the reconstructed rail scale is 2.
 static constexpr float kAdcReferenceVolts = 3.3f;
 static constexpr float kAdcMaxCount = 4095.0f;
-static constexpr float k12VDividerScale = 4.0f;
-static constexpr float k3V3DividerScale = 1.0f;
+static constexpr float k12VDividerScale = 6.0f;
+static constexpr float k3V3DividerScale = 2.0f;
 static constexpr float kHeaterCurrentScaleMaPerVolt = 100.0f;
 }
 

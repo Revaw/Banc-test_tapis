@@ -1,10 +1,22 @@
+/**
+  ******************************************************************************
+  * @file    BenchBmsSimulator.h
+  * @brief   Battery-side RS485 BMS simulator for bench validation.
+  ******************************************************************************
+  */
+
 #ifndef BENCH_BMS_SIMULATOR_H
 #define BENCH_BMS_SIMULATOR_H
 
+/* Includes ------------------------------------------------------------------*/
 #include <Arduino.h>
 
 #include "ModbusLib.h"
 
+/* Exported types ------------------------------------------------------------*/
+/**
+  * @brief  Last handled BMS-frame metadata for diagnostics.
+  */
 struct BenchBmsActivity
 {
   bool frameReceived = false;
@@ -20,15 +32,39 @@ struct BenchBmsActivity
   unsigned long lastActivityMs = 0;
 };
 
+/**
+  * @brief  Simulates the battery-side RS485 network expected by tapis firmware.
+  *
+  * Requests addressed as 0x81..0x88 are mapped to simulated batteries 1..8 and
+  * answered with the 0x51..0x58 response convention used by the tapis project.
+  */
 class BenchBmsSimulator
 {
 public:
+  /**
+    * @brief  Attach a configured ModbusPort and reset simulator state.
+    */
   void begin(ModbusPort *port);
+
+  /**
+    * @brief  Poll the RS485 port, decode complete frames and send responses.
+    */
   void update();
+
+  /**
+    * @brief  Return the last observed frame/response activity.
+    */
   const BenchBmsActivity &activity() const;
+
+  /**
+    * @brief  Check whether a successful exchange happened recently.
+    */
   bool hasRecentSuccessfulExchange(unsigned long recentWindowMs) const;
 
 private:
+  /**
+    * @brief  Minimal battery model exposed through Modbus holding registers.
+    */
   struct SimulatedBattery
   {
     uint8_t batteryId = 1;
@@ -52,6 +88,7 @@ private:
   static constexpr size_t kMaxBatteries = 8;
   static constexpr size_t kRxCapacity = 64;
 
+  /* Private functions -------------------------------------------------------*/
   bool processBufferedFrame();
   bool buildReadResponse(uint8_t requestAddress,
                          uint16_t startRegister,
@@ -78,6 +115,7 @@ private:
   const SimulatedBattery *batteryById(uint8_t batteryId) const;
   void initializeBatteries();
 
+  /* Private variables -------------------------------------------------------*/
   ModbusPort *port_ = nullptr;
   SimulatedBattery batteries_[kMaxBatteries] = {};
   BenchBmsActivity activity_ = {};

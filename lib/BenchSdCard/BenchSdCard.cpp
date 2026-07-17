@@ -180,6 +180,11 @@ BenchSdResult BenchSdCard::ensureMounted()
     return BenchSdResult::CardMissing;
   }
 
+  if (mounted_)
+  {
+    return BenchSdResult::Ok;
+  }
+
   const BenchSdResult linkResult = linkDriverIfNeeded();
   if (linkResult != BenchSdResult::Ok)
   {
@@ -286,6 +291,61 @@ BenchSdResult BenchSdCard::readFile(FIL *file, void *buffer, size_t capacity, si
 
   *bytesRead = localRead;
   setLastError("Lecture BIN OK");
+  return BenchSdResult::Ok;
+}
+
+BenchSdResult BenchSdCard::appendLine(const char *path, const char *line)
+{
+  if (path == nullptr || line == nullptr)
+  {
+    setLastError("Ecriture SD invalide");
+    return BenchSdResult::InvalidParameter;
+  }
+
+  const BenchSdResult mountResult = ensureMounted();
+  if (mountResult != BenchSdResult::Ok)
+  {
+    return mountResult;
+  }
+
+  char fullPath[128];
+  const BenchSdResult pathResult = buildFatFsPath(path, fullPath, sizeof(fullPath));
+  if (pathResult != BenchSdResult::Ok)
+  {
+    setLastError("Chemin log invalide");
+    return pathResult;
+  }
+
+  FIL file = {};
+  const FRESULT openResult = f_open(&file, fullPath, FA_OPEN_APPEND | FA_WRITE | FA_OPEN_ALWAYS);
+  if (openResult != FR_OK)
+  {
+    setLastError("Ouverture log echouee");
+    return BenchSdResult::OpenFailed;
+  }
+
+  UINT bytesWritten = 0;
+  const UINT lineLength = static_cast<UINT>(strlen(line));
+  FRESULT writeResult = f_write(&file, line, lineLength, &bytesWritten);
+  if (writeResult == FR_OK)
+  {
+    const char newline[] = "\r\n";
+    UINT newlineWritten = 0;
+    writeResult = f_write(&file, newline, sizeof(newline) - 1U, &newlineWritten);
+    if (writeResult == FR_OK)
+    {
+      f_sync(&file);
+    }
+  }
+  f_close(&file);
+
+  if (writeResult != FR_OK || bytesWritten != lineLength)
+  {
+    setLastError("Ecriture log echouee");
+    return BenchSdResult::WriteFailed;
+  }
+
+  setLastError("Log SD ecrit");
   return BenchSdResult::Ok;
 }
 

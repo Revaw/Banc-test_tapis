@@ -1,6 +1,14 @@
+/**
+  ******************************************************************************
+  * @file    Esp32Programmer.h
+  * @brief   ESP32-C3 UART bootloader programmer interface.
+  ******************************************************************************
+  */
+
 #ifndef ESP32_PROGRAMMER_H
 #define ESP32_PROGRAMMER_H
 
+/* Includes ------------------------------------------------------------------*/
 #include <Arduino.h>
 #include <HardwareSerial.h>
 
@@ -9,6 +17,10 @@
 
 class BenchSdCard;
 
+/* Exported types ------------------------------------------------------------*/
+/**
+  * @brief  Result of a complete ESP32-C3 programming attempt.
+  */
 enum class EspProgramResult : uint8_t
 {
   Success,
@@ -22,33 +34,92 @@ enum class EspProgramResult : uint8_t
   FlashStartFailed,
   FlashWriteFailed,
   FlashVerifyFailed,
+  InvalidFirmwareImage,
   IoError
 };
 
 typedef void (*EspFlashProgressCallback)(uint8_t percent, void *context);
+typedef void (*EspFlashStatusCallback)(const char *stage, const char *detail, void *context);
 
+/**
+  * @brief  Programs the target ESP32-C3 from a binary stored on microSD.
+  *
+  * The class owns the ESP UART bootloader sequence through BOOT/EN drive pins
+  * and delegates the ROM protocol to the embedded esp-serial-flasher core.
+  */
 class Esp32Programmer
 {
 public:
+  /**
+    * @brief  Construct an ESP32-C3 programmer.
+    * @param  serial UART wired to ESP32-C3 UART0.
+    * @param  bootDrivePin Bench output driving ESP BOOT/GPIO9.
+    * @param  resetDrivePin Bench output driving ESP EN/RESET.
+    * @param  sdCard SD card wrapper used as firmware source.
+    */
   Esp32Programmer(HardwareSerial &serial, int bootDrivePin, int resetDrivePin, BenchSdCard &sdCard);
 
+  /**
+    * @brief  Configure GPIOs and the low-level esp-serial-flasher port.
+    */
   void begin();
+
+  /**
+    * @brief  Set optional serial sink for low-level diagnostics.
+    */
   void setDebugSerial(HardwareSerial *debugSerial);
+
+  /**
+    * @brief  Register callback called with write percentage during flash.
+    */
   void setProgressCallback(EspFlashProgressCallback callback, void *context);
+
+  /**
+    * @brief  Register callback called with stage/detail text.
+    */
+  void setStatusCallback(EspFlashStatusCallback callback, void *context);
+
+  /**
+    * @brief  Pulse BOOT/EN to request the ESP32-C3 ROM serial bootloader.
+    */
   bool enterBootloader();
+
+  /**
+    * @brief  Release BOOT and reset ESP32-C3 into the flashed application.
+    */
   bool resetIntoApplication();
+
+  /**
+    * @brief  Send a manual ROM sync command.
+    */
   bool sync();
+
+  /**
+    * @brief  Validate SD firmware file and write it to ESP32-C3 flash.
+    */
   EspProgramResult programFirmwareFromSd(const char *path);
+
+  /**
+    * @brief  Return human-readable detail for the last failure.
+    */
   const char *lastErrorText() const;
+
+  /**
+    * @brief  Convert an EspProgramResult into a stable log/display string.
+    */
   static const char *resultToString(EspProgramResult result);
 
 private:
+  /* Private functions -------------------------------------------------------*/
   void ensureProgrammerSerialReady();
   void releaseProgrammerSerial();
   esp_loader_error_t connectLoader();
+  esp_loader_error_t increaseTransmissionRate();
+  EspProgramResult validateMergedFirmwareImage(const char *path, uint32_t imageSize);
   EspProgramResult flashFromFile(const char *path, uint32_t imageSize);
   static uint32_t alignUp4(uint32_t value);
   void reportProgress(uint8_t percent);
+  void reportStatus(const char *stage, const char *detail);
   void setLastError(const char *text);
   void setBootAsserted(bool asserted);
   void setResetAsserted(bool asserted);
@@ -60,6 +131,7 @@ private:
   bool readResponseForCommand(uint8_t expectedCommand, unsigned long timeoutMs);
   size_t slipEncodeByte(uint8_t value, uint8_t *dest, size_t offset, size_t capacity);
 
+  /* Private variables -------------------------------------------------------*/
   HardwareSerial &serial_;
   HardwareSerial *debugSerial_ = nullptr;
   int bootDrivePin_;
@@ -69,6 +141,8 @@ private:
   esp_loader_t loader_ = {};
   EspFlashProgressCallback progressCallback_ = nullptr;
   void *progressContext_ = nullptr;
+  EspFlashStatusCallback statusCallback_ = nullptr;
+  void *statusContext_ = nullptr;
   String lastErrorText_;
   uint8_t lastProgressPercent_ = 0;
 };
