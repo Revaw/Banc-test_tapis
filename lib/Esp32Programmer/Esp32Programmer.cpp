@@ -276,24 +276,24 @@ esp_loader_error_t Esp32Programmer::connectLoader()
   return esp_loader_connect(&loader_, &connectArgs);
 }
 
-esp_loader_error_t Esp32Programmer::increaseTransmissionRate()
+esp_loader_error_t Esp32Programmer::increaseTransmissionRate(uint32_t baudRate)
 {
-  if (BancSerial::kEspFlashBaud <= BancSerial::kEspBootloaderBaud)
+  if (baudRate <= BancSerial::kEspBootloaderBaud)
   {
     reportStatus("BAUD", "keep 115200");
     return ESP_LOADER_SUCCESS;
   }
 
   char detail[32];
-  snprintf(detail, sizeof(detail), "set %lu", static_cast<unsigned long>(BancSerial::kEspFlashBaud));
+  snprintf(detail, sizeof(detail), "set %lu", static_cast<unsigned long>(baudRate));
   reportStatus("BAUD", detail);
 
   const esp_loader_error_t result = BancOptions::kUseEspFlasherStub
                                         ? esp_loader_change_transmission_rate_stub(&loader_,
                                                                                    BancSerial::kEspBootloaderBaud,
-                                                                                   BancSerial::kEspFlashBaud)
+                                                                                   baudRate)
                                         : esp_loader_change_transmission_rate(&loader_,
-                                                                              BancSerial::kEspFlashBaud);
+                                                                              baudRate);
   if (result != ESP_LOADER_SUCCESS)
   {
     snprintf(detail, sizeof(detail), "baud err=%d", static_cast<int>(result));
@@ -301,7 +301,7 @@ esp_loader_error_t Esp32Programmer::increaseTransmissionRate()
   }
   else
   {
-    snprintf(detail, sizeof(detail), "ok %lu", static_cast<unsigned long>(BancSerial::kEspFlashBaud));
+    snprintf(detail, sizeof(detail), "ok %lu", static_cast<unsigned long>(baudRate));
     reportStatus("BAUD", detail);
   }
 
@@ -310,6 +310,47 @@ esp_loader_error_t Esp32Programmer::increaseTransmissionRate()
 
 EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t imageSize)
 {
+  const uint32_t baudCandidates[] = {
+      BancSerial::kEspFlashBaud,
+      BancSerial::kEspFallbackFlashBaud,
+      BancSerial::kEspBootloaderBaud,
+  };
+
+  EspProgramResult lastResult = EspProgramResult::IoError;
+  uint32_t lastBaud = 0;
+
+  for (uint8_t i = 0; i < (sizeof(baudCandidates) / sizeof(baudCandidates[0])); ++i)
+  {
+    const uint32_t baudRate = baudCandidates[i];
+    if (baudRate == 0 || baudRate == lastBaud)
+    {
+      continue;
+    }
+
+    char detail[32];
+    snprintf(detail, sizeof(detail), "try %lu", static_cast<unsigned long>(baudRate));
+    reportStatus("BAUD", detail);
+
+    lastResult = flashFromFileAtBaud(path, imageSize, baudRate);
+    if (lastResult == EspProgramResult::Success)
+    {
+      return lastResult;
+    }
+
+    if (!shouldRetryAtLowerBaud(lastResult))
+    {
+      return lastResult;
+    }
+
+    lastBaud = baudRate;
+    delay(250);
+  }
+
+  return lastResult;
+}
+
+EspProgramResult Esp32Programmer::flashFromFileAtBaud(const char *path, uint32_t imageSize, uint32_t baudRate)
+{
   FIL file = {};
   bool fileOpen = false;
 
@@ -317,6 +358,7 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
 
   do
   {
+    loaderPort_.baud_rate = BancSerial::kEspBootloaderBaud;
     reportStatus("ROM", "enter loader");
     reportProgress(2);
     const esp_loader_error_t connectResult = connectLoader();
@@ -342,7 +384,7 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
     reportStatus(BancOptions::kUseEspFlasherStub ? "STUB" : "ROM", "connected");
     reportProgress(6);
 
-    const esp_loader_error_t baudResult = increaseTransmissionRate();
+    const esp_loader_error_t baudResult = increaseTransmissionRate(baudRate);
     if (baudResult != ESP_LOADER_SUCCESS)
     {
       setLastError("baud change failed");
@@ -465,6 +507,29 @@ EspProgramResult Esp32Programmer::flashFromFile(const char *path, uint32_t image
   esp_loader_deinit(&loader_);
   releaseProgrammerSerial();
   return result;
+}
+
+bool Esp32Programmer::shouldRetryAtLowerBaud(EspProgramResult result) const
+{
+  switch (result)
+  {
+  case EspProgramResult::BootloaderEntryFailed:
+  case EspProgramResult::SyncFailed:
+  case EspProgramResult::FlashStartFailed:
+  case EspProgramResult::FlashWriteFailed:
+  case EspProgramResult::FlashVerifyFailed:
+  case EspProgramResult::IoError:
+    return true;
+  case EspProgramResult::Success:
+  case EspProgramResult::SdUnavailable:
+  case EspProgramResult::FirmwareMissing:
+  case EspProgramResult::FileOpenFailed:
+  case EspProgramResult::FileReadFailed:
+  case EspProgramResult::StubNotIntegrated:
+  case EspProgramResult::InvalidFirmwareImage:
+  default:
+    return false;
+  }
 }
 
 uint32_t Esp32Programmer::alignUp4(uint32_t value)

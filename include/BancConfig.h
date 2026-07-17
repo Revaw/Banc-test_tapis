@@ -113,7 +113,8 @@ namespace BancSerial
 {
 static constexpr unsigned long kDebugBaud = 115200;
 static constexpr unsigned long kEspBootloaderBaud = 115200;
-static constexpr unsigned long kEspFlashBaud = 460800;
+static constexpr unsigned long kEspFlashBaud = 921600;
+static constexpr unsigned long kEspFallbackFlashBaud = 460800;
 static constexpr unsigned long kRs485BmsBaud = 9600;
 static constexpr unsigned long kRs485ExtBaud = 9600;
 }

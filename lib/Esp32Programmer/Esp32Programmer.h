@@ -114,9 +114,11 @@ private:
   void ensureProgrammerSerialReady();
   void releaseProgrammerSerial();
   esp_loader_error_t connectLoader();
-  esp_loader_error_t increaseTransmissionRate();
+  esp_loader_error_t increaseTransmissionRate(uint32_t baudRate);
   EspProgramResult validateMergedFirmwareImage(const char *path, uint32_t imageSize);
   EspProgramResult flashFromFile(const char *path, uint32_t imageSize);
+  EspProgramResult flashFromFileAtBaud(const char *path, uint32_t imageSize, uint32_t baudRate);
+  bool shouldRetryAtLowerBaud(EspProgramResult result) const;
   static uint32_t alignUp4(uint32_t value);
   void reportProgress(uint8_t percent);
   void reportStatus(const char *stage, const char *detail);
