@@ -290,17 +290,29 @@ bool BenchBmsSimulator::readRegisterValue(uint8_t batteryId, uint16_t regAddress
   case 0x003C:
     *value = battery->cellCount;
     return true;
+  case 0x003D:
+    *value = 0;
+    return true;
   case 0x003E:
     *value = battery->maxCellVoltageMv;
     return true;
+  case 0x003F:
+    *value = 0;
+    return true;
   case 0x0040:
     *value = battery->minCellVoltageMv;
+    return true;
+  case 0x0041:
+    *value = 0;
     return true;
   case 0x0042:
     *value = static_cast<uint16_t>(battery->maxCellVoltageMv - battery->minCellVoltageMv);
     return true;
   case 0x0043:
     *value = static_cast<uint16_t>(battery->maxCellTempC + 40);
+    return true;
+  case 0x0044:
+    *value = 0;
     return true;
   case 0x0045:
     *value = static_cast<uint16_t>(battery->minCellTempC + 40);

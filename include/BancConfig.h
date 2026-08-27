@@ -112,9 +112,9 @@ namespace BancSerial
 {
 static constexpr unsigned long kDebugBaud = 115200;
 static constexpr unsigned long kEspBootloaderBaud = 115200;
-static constexpr unsigned long kEspFlashBaud = 2000000;
-static constexpr unsigned long kEspFallbackFlashBaud = 1500000;
-static constexpr unsigned long kEspSafeFlashBaud = 921600;
+static constexpr unsigned long kEspFlashBaud = 3000000;
+static constexpr unsigned long kEspFallbackFlashBaud = 2000000;
+static constexpr unsigned long kEspSafeFlashBaud = 1500000;
 static constexpr unsigned long kEspLastResortFlashBaud = 460800;
 static constexpr unsigned long kRs485BmsBaud = 9600;
 static constexpr unsigned long kRs485ExtBaud = 9600;
@@ -128,7 +128,15 @@ static constexpr unsigned long kBootloaderResetLowMs = 60;
 static constexpr unsigned long kBootloaderPostResetMs = 120;
 static constexpr unsigned long kSyncTimeoutMs = 800;
 static constexpr unsigned long kApplicationResetMs = 100;
-static constexpr unsigned long kApplicationBootMs = 1200;
+static constexpr unsigned long kApplicationBootMs = 300;
+static constexpr unsigned long kBmsFirstRequestTimeoutMs = 15000;
+}
+
+namespace BancTests
+{
+// Phase RS485_BMS_SIM: the bench validates that the flashed tapis firmware
+// sends at least one valid BMS request and receives the simulated Daly response.
+static constexpr uint16_t kRequiredBmsResponses = 1;
 }
 
 namespace BancThresholds

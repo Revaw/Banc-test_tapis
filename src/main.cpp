@@ -16,10 +16,12 @@
 #include <cstring>
 
 #include "BancConfig.h"
+#include "BenchBmsSimulator.h"
 #include "BenchMeasurements.h"
 #include "BenchPowerControl.h"
 #include "BenchSdCard.h"
 #include "Esp32Programmer.h"
+#include "ModbusLib.h"
 #include "WeAct03Bringup.h"
 
 namespace
@@ -31,8 +33,18 @@ namespace
   * On the current schematic PA9/PA10 are shared by the debug console and the
   * ESP32-C3 programming link. Reusing the core `Serial` instance avoids
   * switching two HardwareSerial objects on the same STM32 USART peripheral.
-  */
+ */
 HardwareSerial &gEspSerial = Serial;
+
+/**
+  * @brief UART used by the bench to simulate the battery-side BMS network.
+  *
+  * Schematic mapping:
+  * - RS485_RO -> PA3 -> STM32 RX
+  * - RS485_DI -> PA4 -> STM32 TX
+  * - RS485_RE_DE -> PB0 -> half-duplex direction
+  */
+HardwareSerial gBmsSerial(BancPins::kBmsUartRx, BancPins::kBmsUartTx);
 
 /* Private constants ---------------------------------------------------------*/
 constexpr uint16_t kColorRed = 0xF800;
@@ -59,6 +71,8 @@ enum class AutoState : uint8_t
   PowerRamp,
   /** Reserved state for the prepared ESP32-C3 flash sequence. */
   Flashing,
+  /** Simulate the battery BMS and wait for a valid request from the tapis card. */
+  TestBms,
   /** Keeps the verdict visible until the operator removes the tested board. */
   WaitRemove,
 };
@@ -81,6 +95,7 @@ public:
   {
     programmer_.setProgressCallback(&BenchAutoFlashApp::onFlashProgressThunk, this);
     programmer_.setStatusCallback(&BenchAutoFlashApp::onFlashStatusThunk, this);
+    modbus_port_init(&bmsPort_, &gBmsSerial, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud);
   }
 
   /**
@@ -96,6 +111,8 @@ public:
     power_.begin();
     measurements_.begin();
     sdCard_.begin();
+    modbus_port_begin(&bmsPort_);
+    bmsSimulator_.begin(&bmsPort_);
     programmer_.begin();
     WeAct03_Begin();
     WeAct03_SetBacklightPercent(90);
@@ -144,6 +161,9 @@ public:
     case AutoState::Flashing:
       runFlashSequence();
       break;
+    case AutoState::TestBms:
+      handleBmsTest();
+      break;
     case AutoState::WaitRemove:
       handleWaitRemove();
       break;
@@ -152,7 +172,7 @@ public:
 
 private:
   static constexpr unsigned long kCardDebounceMs = 600;
-  static constexpr unsigned long kPassDisplayMs = 1500;
+  static constexpr unsigned long kPassDisplayMs = 500;
   /** Samples taken during precheck/ramp are throttled to keep SD logs readable. */
   static constexpr unsigned long kPowerSampleIntervalMs = 100;
   /** Diagnostic force-on logs are slower to avoid filling the SD card. */
@@ -710,8 +730,74 @@ private:
       return;
     }
 
-    delay(kPassDisplayMs);
-    pass("FLASH OK", "APP RESET SENT");
+    state_ = AutoState::TestBms;
+    stateSinceMs_ = millis();
+    lastLoggedBmsResponses_ = bmsSimulator_.activity().successfulResponses;
+    WeAct03_ShowStatus("BMS", kColorCyan, "FLASH OK", "WAIT REQUEST", 0);
+    logEvent("BMS", "START", "WAIT 0x81..0x88");
+  }
+
+  /**
+    * @brief  Validate the battery-side RS485 path with the tapis firmware.
+    */
+  void handleBmsTest()
+  {
+    // Reference behavior from the tapis project:
+    // BatteryService sends requests to 0x80 + battery_id and SlaveBridge
+    // returns responses as 0x50 + battery_id. Here the bench plays the BMS:
+    // it listens on RS485_BMS, decodes 0x81..0x88 requests and answers
+    // 0x51..0x58 with Modbus CRC through BenchBmsSimulator.
+    bmsSimulator_.update();
+
+    if (!measurements_.isCardPresent())
+    {
+      fail("E_CARD", "CARD REMOVED");
+      return;
+    }
+
+    const BenchBmsActivity &activity = bmsSimulator_.activity();
+    if (activity.successfulResponses != lastLoggedBmsResponses_)
+    {
+      char line1[48];
+      char line2[48];
+      snprintf(line1,
+               sizeof(line1),
+               "REQ 0x%02X -> RESP 0x%02X",
+               activity.requestAddress,
+               activity.responseAddress);
+      snprintf(line2,
+               sizeof(line2),
+               "FUNC 0x%02X REG 0x%04X N=%u",
+               activity.function,
+               activity.startRegister,
+               activity.registerCount);
+      logEvent("BMS", line1, line2);
+      lastLoggedBmsResponses_ = activity.successfulResponses;
+    }
+
+    if (activity.successfulResponses >= BancTests::kRequiredBmsResponses)
+    {
+      char line1[32];
+      char line2[32];
+      snprintf(line1, sizeof(line1), "REQ 0x%02X OK", activity.requestAddress);
+      snprintf(line2, sizeof(line2), "RESP 0x%02X #%u", activity.responseAddress, activity.successfulResponses);
+      logEvent("BMS", "PASS", line2);
+      delay(kPassDisplayMs);
+      pass(line1, line2);
+      return;
+    }
+
+    if ((millis() - stateSinceMs_) > BancTimeouts::kBmsFirstRequestTimeoutMs)
+    {
+      fail("E_BMS485", "NO VALID BMS REQUEST");
+      return;
+    }
+
+    char line1[32];
+    char line2[32];
+    snprintf(line1, sizeof(line1), "WAIT 0x81..0x88");
+    snprintf(line2, sizeof(line2), "OK %u/%u", activity.successfulResponses, BancTests::kRequiredBmsResponses);
+    WeAct03_ShowStatus("BMS", kColorCyan, line1, line2, 0);
   }
 
   /**
@@ -907,10 +993,13 @@ private:
   size_t flashDiagCount_ = 0;
   bool flashDiagOverflow_ = false;
   bool ledOn_ = false;
+  uint16_t lastLoggedBmsResponses_ = 0;
 
   BenchPowerControl power_;
   BenchMeasurements measurements_;
   BenchSdCard sdCard_;
+  ModbusPort bmsPort_ = {};
+  BenchBmsSimulator bmsSimulator_;
   Esp32Programmer programmer_;
 };
 
