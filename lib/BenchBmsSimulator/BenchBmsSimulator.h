@@ -61,6 +61,11 @@ public:
     */
   bool hasRecentSuccessfulExchange(unsigned long recentWindowMs) const;
 
+  /**
+    * @brief  Raw bytes received on the port since begin(), CRC-valid or not.
+    */
+  uint32_t totalBytesReceived() const { return totalRxBytes_; }
+
 private:
   /**
     * @brief  Minimal battery model exposed through Modbus holding registers.
@@ -118,7 +123,8 @@ private:
   /* Private variables -------------------------------------------------------*/
   ModbusPort *port_ = nullptr;
   SimulatedBattery batteries_[kMaxBatteries] = {};
-  BenchBmsActivity activity_ = {};
+  BenchBmsActivity activity_ = {};
+  uint32_t totalRxBytes_ = 0;
   uint8_t rxBuffer_[kRxCapacity] = {0};
   size_t rxLength_ = 0;
   unsigned long lastByteMs_ = 0;

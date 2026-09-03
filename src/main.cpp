@@ -45,6 +45,9 @@ HardwareSerial &gEspSerial = Serial;
   * - RS485_RE_DE -> PB0 -> half-duplex direction
   */
 HardwareSerial gBmsSerial(BancPins::kBmsUartRx, BancPins::kBmsUartTx);
+// Sonde de diagnostic : ecoute passive du second port RS485 pendant le test
+// BMS pour detecter un croisement des deux liaisons.
+HardwareSerial gExtProbeSerial(BancPins::kExtUartRx, BancPins::kExtUartTx);
 
 /* Private constants ---------------------------------------------------------*/
 constexpr uint16_t kColorRed = 0xF800;
@@ -733,6 +736,10 @@ private:
     state_ = AutoState::TestBms;
     stateSinceMs_ = millis();
     lastLoggedBmsResponses_ = bmsSimulator_.activity().successfulResponses;
+    pinMode(BancPins::kExtDeRe, OUTPUT);
+    digitalWrite(BancPins::kExtDeRe, LOW);
+    gExtProbeSerial.begin(BancSerial::kRs485ExtBaud);
+    extProbeBytes_ = 0;
     // L id device est affiche des maintenant : l operateur peut imprimer
     // l etiquette meme si le test fonctionnel echoue ensuite.
     char flashedIdText[16];
@@ -759,6 +766,11 @@ private:
     // it listens on RS485_BMS, decodes 0x81..0x88 requests and answers
     // 0x51..0x58 with Modbus CRC through BenchBmsSimulator.
     bmsSimulator_.update();
+    while (gExtProbeSerial.available() > 0)
+    {
+      gExtProbeSerial.read();
+      extProbeBytes_++;
+    }
 
     if (!measurements_.isCardPresent())
     {
@@ -800,7 +812,13 @@ private:
 
     if ((millis() - stateSinceMs_) > BancTimeouts::kBmsFirstRequestTimeoutMs)
     {
-      fail("E_BMS485", "NO VALID BMS REQUEST");
+      char diagText[40];
+      snprintf(diagText,
+               sizeof(diagText),
+               "NO REQ BMS=%lu EXT=%lu",
+               static_cast<unsigned long>(bmsSimulator_.totalBytesReceived()),
+               static_cast<unsigned long>(extProbeBytes_));
+      fail("E_BMS485", diagText);
       return;
     }
 
@@ -1025,6 +1043,7 @@ private:
   bool flashDiagOverflow_ = false;
   bool ledOn_ = false;
   uint16_t lastLoggedBmsResponses_ = 0;
+  uint32_t extProbeBytes_ = 0;
 
   BenchPowerControl power_;
   BenchMeasurements measurements_;

@@ -42,6 +42,7 @@ void BenchBmsSimulator::update()
       rxLength_ = 0;
     }
 
+    totalRxBytes_++;
     lastByteMs_ = millis();
   }
 
