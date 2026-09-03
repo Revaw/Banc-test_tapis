@@ -12,7 +12,6 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include <Arduino.h>
-#include <SoftwareSerial.h>
 #include <cstdio>
 #include <cstring>
 
@@ -46,13 +45,13 @@ HardwareSerial &gEspSerial = Serial;
   * - RS485_RE_DE -> PB0 -> half-duplex direction
   */
 HardwareSerial gBmsSerial(BancPins::kBmsUartRx, BancPins::kBmsUartTx);
-// Sonde de diagnostic : ecoute passive du second port RS485 pendant le test
-// BMS pour detecter un croisement des deux liaisons.
-HardwareSerial gExtProbeSerial(BancPins::kExtUartRx, BancPins::kExtUartTx);
-// TX logiciel du simulateur BMS : bit-bang sur le vrai net RS485_DI (PA4).
-// rx == tx => mode half-duplex TX-seul : begin() ne demarre JAMAIS l ecoute
-// par interruption timer (on n en a pas besoin, la reception est sur USART2).
-SoftwareSerial gBmsSoftTx(BancPins::kBmsSoftTx, BancPins::kBmsSoftTx);
+// Reception du simulateur BMS sur le cablage EXT (net RS485_RO2 -> PB15,
+// USART1). L USART1 sert d abord au flash ESP (PA9/PA10) : ce port n est
+// donc initialise qu A L ENTREE du test BMS, une fois le flash termine.
+HardwareSerial gExtSimSerial(BancPins::kExtUartRx, PB_14);
+// Emission des reponses du simulateur en USART3 materiel sur PD8 (net
+// RS485_DI2). PD9 (RX USART3, non cable) ne sert qu a initialiser le port.
+HardwareSerial gSimTxSerial(PD_9, BancPins::kExtUartTx);
 
 /* Private constants ---------------------------------------------------------*/
 constexpr uint16_t kColorRed = 0xF800;
@@ -104,8 +103,6 @@ public:
     programmer_.setProgressCallback(&BenchAutoFlashApp::onFlashProgressThunk, this);
     programmer_.setStatusCallback(&BenchAutoFlashApp::onFlashStatusThunk, this);
     modbus_port_init(&bmsPort_, &gBmsSerial, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud);
-    // Le TX logiciel est initialise paresseusement a l entree du test BMS :
-    // le faire ici (avant WeAct03_Begin) bloquait le boot, ecran noir.
     bmsSimulator_.setListenOnly(false);
   }
 
@@ -744,18 +741,18 @@ private:
     state_ = AutoState::TestBms;
     stateSinceMs_ = millis();
     lastLoggedBmsResponses_ = bmsSimulator_.activity().successfulResponses;
+    extProbeBytes_ = 0;
+    // Le simulateur ecoute le cablage EXT (la ou arrivent les polls batterie
+    // du tapis). Init ici seulement : l USART1 (PB15) appartient au flash ESP
+    // (PA9/PA10) jusqu a la fin du flash.
     pinMode(BancPins::kExtDeRe, OUTPUT);
     digitalWrite(BancPins::kExtDeRe, LOW);
-    gExtProbeSerial.begin(BancSerial::kRs485ExtBaud);
-    extProbeBytes_ = 0;
-    // Init paresseuse du TX logiciel (horloges et ecran prets depuis longtemps).
-    static bool bmsSoftTxReady = false;
-    if (!bmsSoftTxReady)
-    {
-      gBmsSoftTx.begin(BancSerial::kRs485BmsBaud);
-      modbus_port_set_tx_override(&bmsPort_, &gBmsSoftTx);
-      bmsSoftTxReady = true;
-    }
+    modbus_port_init(&extSimPort_, &gExtSimSerial, BancPins::kExtDeRe, BancSerial::kRs485ExtBaud);
+    modbus_port_begin(&extSimPort_);
+    gSimTxSerial.begin(BancSerial::kRs485ExtBaud);
+    modbus_port_set_tx_override(&extSimPort_, &gSimTxSerial);
+    bmsSimulator_.begin(&extSimPort_);
+    bmsSimulator_.setListenOnly(false);
     // L id device est affiche des maintenant : l operateur peut imprimer
     // l etiquette meme si le test fonctionnel echoue ensuite.
     char flashedIdText[16];
@@ -782,9 +779,10 @@ private:
     // it listens on RS485_BMS, decodes 0x81..0x88 requests and answers
     // 0x51..0x58 with Modbus CRC through BenchBmsSimulator.
     bmsSimulator_.update();
-    while (gExtProbeSerial.available() > 0)
+    // Compteur-temoin sur l ancien port PA3 (cote esclave/boot-log ESP).
+    while (modbus_port_available(&bmsPort_) > 0)
     {
-      gExtProbeSerial.read();
+      modbus_port_read(&bmsPort_);
       extProbeBytes_++;
     }
 
@@ -844,7 +842,7 @@ private:
       {
         snprintf(diagText,
                  sizeof(diagText),
-                 "NO REQ BMS=%lu EXT=%lu",
+                 "NO REQ EXT=%lu SLV=%lu",
                  static_cast<unsigned long>(bmsSimulator_.totalBytesReceived()),
                  static_cast<unsigned long>(extProbeBytes_));
       }
@@ -1074,6 +1072,7 @@ private:
   BenchMeasurements measurements_;
   BenchSdCard sdCard_;
   ModbusPort bmsPort_ = {};
+  ModbusPort extSimPort_ = {};
   BenchBmsSimulator bmsSimulator_;
   Esp32Programmer programmer_;
 };
