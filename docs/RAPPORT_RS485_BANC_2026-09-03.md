@@ -52,8 +52,13 @@ Le seul port electriquement vivant (PA3) recoit ~264 octets a 9600 bauds et
 ce ne sont ni des trames Modbus ni le boot-log ASCII de l'ESP32-C3, mais tres
 probablement du bruit de bus flottant.
 
-Piste : absence de resistances de polarisation fail-safe (bias) sur le bus ->
-le RO du SP3485 bascule au gre du bruit quand personne ne pilote le bus.
+Piste CONFIRMEE par la BOM du schema : les terminaisons 120R existent bien
+(banc : R10, R56 ; carte tapis : R22, R30 - une par bus, aux deux bouts),
+mais AUCUNE paire de polarisation fail-safe n'apparait au schema. Un bus
+termine mais non polarise a une differentielle ~0 V au repos (zone
+indeterminee du recepteur) : le RO du SP3485 bascule au gre du bruit -
+exactement les rafales de 0x00 capturees. La terminaison aggrave meme le
+phenomene en ecrasant la differentielle residuelle.
 
 ## Historique : pourquoi personne ne l'avait vu
 
@@ -71,8 +76,9 @@ vrai materiel avant le 03/09/2026.
 3. Verifier/assurer la liaison du **bus batterie** de la carte testee vers le
    transceiver EXT du banc (c'est la que parlent les polls Modbus du tapis).
 4. Ajouter des resistances de **polarisation fail-safe** sur les deux bus
-   RS485 (ex. 680R vers 3V3 sur A, 680R vers GND sur B) et verifier les
-   terminaisons.
+   RS485 (ex. 680R vers 3V3 sur A, 680R vers GND sur B). Les terminaisons
+   120R sont deja presentes aux deux bouts (banc R10/R56, carte R22/R30),
+   rien a changer de ce cote.
 
 ## Etat logiciel du banc (branche bench_ajustements)
 
