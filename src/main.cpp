@@ -824,8 +824,11 @@ private:
 
     char line1[32];
     char line2[32];
-    snprintf(line1, sizeof(line1), "WAIT 0x81..0x88");
-    snprintf(line2, sizeof(line2), "OK %u/%u", activity.successfulResponses, BancTests::kRequiredBmsResponses);
+    if (!programmer_.lastDeviceIdText(line1, sizeof(line1)))
+    {
+      snprintf(line1, sizeof(line1), "WAIT 0x81..0x88");
+    }
+    snprintf(line2, sizeof(line2), "TEST BMS %u/%u", activity.successfulResponses, BancTests::kRequiredBmsResponses);
     WeAct03_ShowMessage("BMS", kColorCyan, line1, line2);
   }
 
@@ -889,15 +892,7 @@ private:
     logPowerSnapshot("FAIL_SNAPSHOT", snapshot, millis() - stateSinceMs_, code);
     power_.setTestPowerEnabled(false);
     state_ = AutoState::WaitRemove;
-    char failIdText[16];
-    if (programmer_.lastDeviceIdText(failIdText, sizeof(failIdText)))
-    {
-      WeAct03_ShowMessage("FAIL", kColorRed, code, failIdText);
-    }
-    else
-    {
-      WeAct03_ShowMessage("FAIL", kColorRed, code, detail != nullptr ? detail : "");
-    }
+    WeAct03_ShowMessage("FAIL", kColorRed, code, detail != nullptr ? detail : "");
     logEvent("FAIL", code, detail);
   }
 
