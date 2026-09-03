@@ -1,0 +1,84 @@
+# Banc de test tapis chauffant - inventaire des tests effectues
+
+Etat au 03/09/2026, branche `bench_ajustements` (validee en reel).
+Sequence complete pour une carte : environ 20 s de l insertion au PASS.
+
+## Sequence automatique, dans l ordre
+
+### 1. Detection de la carte
+- capteur de presence (PC5, reseau R9/C6) avec anti-rebond
+- le banc reste en attente ("INSERT CARD") tant que rien n est insere
+
+### 2. Pre-verification alimentation coupee
+- la commande 42 V (PA0) est forcee OFF
+- verification que les rails sont bien retombes avant d alimenter :
+  - 12 V mesure <= 0,60 V
+  - 3,3 V mesure <= 0,25 V
+- protege contre un etage haut-cote colle ou un residu de charge
+
+### 3. Mise sous tension et validation des rails
+- activation du 42 V nominal, rampe et stabilisation
+- criteres de PASS (mesures ADC PC1 / PC2) :
+  - entree 42 V nominale : acceptee entre 39 et 41 V
+  - rail 12 V : entre 11,60 et 12,40 V (fenetre elargie le 03/09,
+    l ancienne 11,80-12,20 rejetait des cartes saines a 0,02 V pres)
+  - rail 3,3 V : entre 3,22 et 3,35 V
+- echec -> FAIL E_12V / E_3V3 avec la valeur mesuree, alim coupee
+
+### 4. Flash de l ESP32-C3
+- entree bootloader ROM par pilotage BOOT/EN (PA7 / PA5 via Q4/Q3)
+- lecture de la MAC du chip (esp_loader_read_mac) : elle donne l id
+  device affiche ensuite, identique a celui de l UI MQTT et de l etiquette
+- ecriture du firmware depuis la microSD :
+  - chemin rapide : `firmware.z` (image compressee BZF1, stub RAM,
+    ecriture deflate a 3 Mbauds, ~16 s)
+  - repli : `firmware.bin` brut si le .z est absent
+- verification MD5 de l image ecrite par le bootloader
+- echec -> FAIL avec code precis (E_SD, SyncFailed, FlashVerifyFailed...)
+
+### 5. Redemarrage applicatif
+- relachement de BOOT, reset de l ESP32-C3 en mode application
+- echec du reset -> FAIL E_BOOT
+
+### 6. Test fonctionnel RS485 / BMS (valide en reel le 03/09)
+- le banc joue le role du BMS sur la ligne batterie (PA3=RO, PA2=DI,
+  PB0=RE/DE, 9600 bauds 8N1)
+- le firmware tapis fraichement flashe emet ses requetes Modbus de
+  detection batterie (trames de 8 octets, adresses 0x81..0x88)
+- decoupage des trames par CRC glissant (aucune dependance au timing)
+- des qu une trame a CRC valide est recue : reponse du simulateur en
+  UART materiel, et le test est PASS
+- timeout 15 s sans trame valide -> FAIL E_BMS485, avec diagnostic
+  embarque (compteur d octets, dump hex de la derniere trame rejetee,
+  log RAWTIME des 32 premiers octets avec espacement en ms)
+- ce test valide en une fois : le boot du firmware, le transceiver
+  RS485 batterie de la carte, le cablage jusqu au banc et le protocole
+
+### 7. Verdict PASS et etiquetage
+- ecran : PASS + id du device + "ETIQUETTE PUIS RETIRER"
+- l alimentation reste maintenue : la carte rejoint le WiFi atelier
+  (image banc a NVS pre-injectee), apparait dans l UI MQTT avec le badge
+  NEW, et l etiquette Dymo est imprimee depuis l UI
+- aucune chauffe possible pendant l attente : le firmware tapis interdit
+  le chauffage sans communication batterie ni sondes valides
+
+### 8. Retrait de la carte
+- des que la presence disparait, l alimentation est coupee et le banc se
+  rearme pour la carte suivante
+- en cas de FAIL, l alimentation est coupee immediatement au verdict
+
+## Traces enregistrees sur la microSD
+
+- `bench_log.txt` : toutes les etapes horodatees (ms depuis le boot du
+  banc), snapshots de mesure aux verdicts (PASS_SNAPSHOT / FAIL_SNAPSHOT)
+- `flash_diag.txt` : detail de chaque session de flash ESP32
+- `power_debug.csv` : mesures brutes des rails pendant les sequences
+
+## Ce que le banc ne teste PAS aujourd hui
+
+- le courant de chauffe via la charge resistive (42x 10R) : le canal de
+  mesure (PC0) lit ~265 mA constants meme alim coupee - capteur ou
+  conditionnement a diagnostiquer avant de reactiver un critere
+- le bus RS485 esclave/externe de la carte (U9, RJ4) : ports PD8/PD9/PB1
+  cables et valides au schema, test a ecrire si besoin
+- le retour POWER_42V_GOOD (absent du schema, traite comme optionnel)
