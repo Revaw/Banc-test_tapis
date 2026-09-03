@@ -48,16 +48,14 @@ namespace BancPins
 // Mapping confirme par le schema `SchematicProg`.
 static constexpr PinName kEspUartTx = PA_9;
 static constexpr PinName kEspUartRx = PA_10;
-// PA4 (net RS485_DI du schema) n a AUCUNE fonction USART TX sur le H743 :
-// le TX materiel de l USART2 est PA2 (libre et non cable). Le banc n emet
-// jamais sur ce bus (ecoute seule), PA2 ne sert qu a initialiser l USART.
+// Verite du schema (.epro, tracage des nets) : RS485_DI = PA2 (USART2_TX),
+// RS485_RO = PA3 (USART2_RX). L ancienne doc du repo indiquait PA4 a tort.
 static constexpr PinName kBmsUartTx = PA_2;
 static constexpr PinName kBmsUartRx = PA_3;
-// PD8 (RS485_DI2) est un TX USART3 alors que PB15 (RS485_RO2) est un RX
-// USART1 : paire invalide. La sonde EXT ecoute en USART1 (PB15) avec un TX
-// declare sur PB14 (libre, non cable, jamais utilise).
-static constexpr PinName kExtUartTx = PB_14;
-static constexpr PinName kExtUartRx = PB_15;
+// Verite du schema : RS485_DI2 = PD8 (USART3_TX), RS485_RO2 = PD9
+// (USART3_RX) -> paire USART3 complete. L ancienne doc indiquait PB15 a tort.
+static constexpr PinName kExtUartTx = PD_8;
+static constexpr PinName kExtUartRx = PD_9;
 
 static constexpr int kPower42VEnable = PA0;
 static constexpr int kPower42VGood = -1;

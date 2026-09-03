@@ -4,93 +4,67 @@ Date : 03/09/2026 - Enquete menee lors de la mise en service du test BMS.
 
 ## Resume executif
 
-Le test BMS RS485 du banc (ajoute au firmware le 27/08, jamais execute sur le
-materiel avant le 03/09) **ne peut pas fonctionner sur le hardware actuel**.
-Trois defauts independants ont ete identifies, dont deux prouves formellement.
-Le test est desactive dans le firmware du banc en attendant une revision
-materielle ; le banc reste pleinement utilisable pour le flash, les tests
-d'alimentation et l'etiquetage WiFi.
+MISE A JOUR apres tracage complet des nets de l archive EasyEDA
+(ProPrj_Tapis chauffant 2, consideree comme la verite absolue) :
+**le schema est correctement concu**. Les deux liaisons RS485 du banc sont
+des paires UART materielles valides. Les defauts initialement imputes au PCB
+etaient des erreurs de la DOC du repo et du CODE du banc (mauvais pins),
+plus un test jamais execute sur le materiel avant le 03/09.
 
-## Defaut 1 - PROUVE : pins UART invalides dans le schema
+## Verite du schema (tracage des nets, verifie le 03/09)
 
-Le schema (SchematicProg) assigne aux liaisons RS485 des pins STM32H743 qui
-n'ont pas les fonctions UART requises :
-
-| Signal | Pin schema | Realite silicium |
+| Net | Broche STM32 | Peripherique |
 | --- | --- | --- |
-| RS485_BMS_TX (DI)  | PA4  | **aucune fonction USART TX** (TX de l'USART2 = PA2) |
-| RS485_BMS_RX (RO)  | PA3  | USART2_RX - seul pin correct |
-| RS485_EXT_TX (DI2) | PD8  | USART3_TX |
-| RS485_EXT_RX (RO2) | PB15 | USART1_RX - **autre USART que PD8 !** |
+| `RS485_DI`  (bus BMS/batterie) | **PA2** | USART2_TX |
+| `RS485_RO`  | **PA3** | USART2_RX |
+| `RS485_RE_DE` | **PB0** | GPIO |
+| `RS485_DI2` (bus EXT/esclave) | **PD8** | USART3_TX |
+| `RS485_RO2` | **PD9** | USART3_RX |
+| `RS485_RE_DE2` | **PB1** | GPIO |
 
-Consequence : aucun des deux ports ne forme une paire UART materielle
-utilisable. Le port serie ne s'initialise pas -> zero octet echange, dans les
-deux sens, depuis toujours. La doc du repo parlait de "UART soft-map", ce qui
-n'existe pas dans le core Arduino STM32 (il faudrait du SoftwareSerial
-bit-bange, non prevu par le code d'origine).
+Cote carte tapis (feuille P1) : le bus `RS485A/B` est relie au port
+**batterie** de l ESP32-C3 (IO18=DI, IO19=RO, IO10=DE - celui qui emet les
+polls Modbus), le bus `RS485A2/B2` au port **esclave** (IO6=DE). Pas de
+croisement : le port BMS du banc ecoute bien la ou le tapis parle.
 
-Note : PB15 (USART1) entre de plus en conflit avec l'UART de flash ESP
-(PA9/PA10 = USART1 egalement).
+## Erreurs corrigees (doc et code, PAS le PCB)
 
-## Defaut 2 - PROUVE : aucun signal n'atteint le fil RO2/PB15
+1. La doc `pinout_stm32_mapping.md` et `BancConfig.h` indiquaient
+   `RS485_BMS_TX = PA4` : **faux**, le schema route PA2. PA4 n a d ailleurs
+   aucune fonction USART TX sur le H743 - le code ne pouvait pas fonctionner.
+2. La meme doc indiquait `RS485_EXT_RX = PB15` : **faux**, le schema route
+   PD9. Le comptage de fronts GPIO sur PB15 (EDG=0) etait donc mesure sur un
+   pin relie a rien - resultat trivialement nul.
+3. Le firmware du banc deploye datait d avant l ajout du test BMS : tous les
+   anciens PASS validaient uniquement le flash ("PASS | FLASH OK | APP RESET
+   SENT"). Le test n avait jamais tourne sur le vrai materiel.
 
-Mesure par interruption GPIO brute (comptage de fronts, aucun UART implique)
-pendant la fenetre de test de 15 s, tapis sous tension et firmware V0.4 en
-train de poller sa batterie (~1 requete/s, verifie sur le produit reel) :
+Le code et la doc sont maintenant alignes sur le schema (PA2/PA3/PB0 et
+PD8/PD9/PB1).
 
-    EDG = 0  (zero front electrique sur PB15)
+## Points encore ouverts
 
-Le bus batterie de la carte testee n'est donc **pas relie electriquement** au
-second transceiver du banc (transceiver non monte ? net non route ? pogo ?).
-A verifier a l'oscilloscope / en continuite.
-
-## Defaut 3 - CONSTATE : le port PA3 ne recoit que du bruit
-
-Le seul port electriquement vivant (PA3) recoit ~264 octets a 9600 bauds et
-~519 octets a 115200 bauds par fenetre de 15 s, mais la capture brute montre
-**exclusivement des 0x00** (96 premiers octets, log SLVRAW du bench_log) :
-ce ne sont ni des trames Modbus ni le boot-log ASCII de l'ESP32-C3, mais tres
-probablement du bruit de bus flottant.
-
-Piste CONFIRMEE par la BOM du schema : les terminaisons 120R existent bien
-(banc : R10, R56 ; carte tapis : R22, R30 - une par bus, aux deux bouts),
-mais AUCUNE paire de polarisation fail-safe n'apparait au schema. Un bus
-termine mais non polarise a une differentielle ~0 V au repos (zone
-indeterminee du recepteur) : le RO du SP3485 bascule au gre du bruit -
-exactement les rafales de 0x00 capturees. La terminaison aggrave meme le
-phenomene en ecrasant la differentielle residuelle.
-
-## Historique : pourquoi personne ne l'avait vu
-
-Le firmware deploye sur le banc datait d'avant l'ajout du test BMS : tous les
-anciens PASS etaient "PASS | FLASH OK | APP RESET SENT" (verdict donne des la
-fin du flash, sans aucun test RS485). Le test n'avait jamais tourne sur le
-vrai materiel avant le 03/09/2026.
-
-## Corrections materielles recommandees (rev PCB)
-
-1. Router RS485_DI (BMS) vers **PA2** (USART2_TX) - ou choisir une paire
-   TX/RX coherente sur un USART libre.
-2. Rendre la paire EXT coherente : par ex. PD8/PD9 (USART3 TX/RX complets),
-   en evitant USART1 (reserve au flash ESP via PA9/PA10).
-3. Verifier/assurer la liaison du **bus batterie** de la carte testee vers le
-   transceiver EXT du banc (c'est la que parlent les polls Modbus du tapis).
-4. Ajouter des resistances de **polarisation fail-safe** sur les deux bus
-   RS485 (ex. 680R vers 3V3 sur A, 680R vers GND sur B). Les terminaisons
-   120R sont deja presentes aux deux bouts (banc R10/R56, carte R22/R30),
-   rien a changer de ce cote.
+1. **Mystere du decoupage de trames** : lors des essais, le port PA3
+   recevait ~264 octets par fenetre de 15 s sans qu aucune trame de 8 octets
+   ne soit jamais assemblee (ni validee ni rejetee au CRC), et une capture a
+   115200 bauds ne montrait que des 0x00. A re-tester avec le build corrige :
+   en cas d echec, le log `RAWTIME` (32 premiers octets + espacement en ms)
+   tranchera entre probleme de timing, de polarite A/B ou de niveau DE/RE.
+2. **Polarisation fail-safe** : l ingenieur indique que le bus est polarise
+   cote tapis, mais le tracage de la feuille P1 ne montre que les
+   terminaisons 120R (R30 bus batterie, R22 bus esclave) et des TVS (D5/D6) -
+   aucune paire de resistances de polarisation vers 3V3/GND n apparait au
+   schema (R13/R14 sont les LED). A confirmer avec lui (polarisation peut
+   etre cote batterie reelle ou interne aux modules).
+3. Terminaisons : presentes aux deux bouts des deux bus (banc R10/R56,
+   carte R22/R30) - conforme.
 
 ## Etat logiciel du banc (branche bench_ajustements)
 
-Tout est pret pour revalider des que le materiel sera corrige :
-- simulateur BMS avec mode ecoute seule + compteurs de diagnostic
-  (octets bruts, trames CRC valides, dump hex des trames rejetees)
-- infrastructure txOverride dans ModbusLib (TX sur un port distinct)
-- le test BMS est actuellement **desactive** (verdict PASS a la fin du
-  flash + boot), le banc affiche l'ID du device flashe pour l'etiquetage
-
-## Sequence de revalidation apres correction PCB
-
-1. Reactiver l'etat TestBms dans src/main.cpp (un commit dedie le documente)
-2. Flasher une carte : l'ecran doit passer PASS en ~2 s avec l'ID
-3. Verifier dans bench_log.txt : "BMS | REQ 0x.. -> RESP 0x.." puis PASS
+- Test BMS reactive sur PA3 (RX USART2) / PA2 (TX USART2) / PB0 (DE), avec
+  reponse du simulateur en UART materiel et PASS des la premiere trame CRC
+  valide recue.
+- Diagnostic embarque : compteur d octets bruts, dump hex de la derniere
+  trame rejetee, log RAWTIME des 32 premiers octets avec espacement.
+- Ecran : id du device affiche des le flash (etiquetage), alim maintenue
+  apres PASS jusqu au retrait, fenetre 12V 11.6-12.4.
