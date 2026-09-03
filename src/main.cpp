@@ -52,6 +52,9 @@ HardwareSerial gExtSimSerial(BancPins::kExtUartRx, PB_14);
 // Emission des reponses du simulateur en USART3 materiel sur PD8 (net
 // RS485_DI2). PD9 (RX USART3, non cable) ne sert qu a initialiser le port.
 HardwareSerial gSimTxSerial(PD_9, BancPins::kExtUartTx);
+// Radiographie : fronts electriques bruts vus sur PB15 (RO2), sans UART.
+volatile uint32_t gExtEdgeCount = 0;
+void onExtEdge() { gExtEdgeCount++; }
 
 /* Private constants ---------------------------------------------------------*/
 constexpr uint16_t kColorRed = 0xF800;
@@ -742,17 +745,18 @@ private:
     stateSinceMs_ = millis();
     lastLoggedBmsResponses_ = bmsSimulator_.activity().successfulResponses;
     extProbeBytes_ = 0;
-    // Le simulateur ecoute le cablage EXT (la ou arrivent les polls batterie
-    // du tapis). Init ici seulement : l USART1 (PB15) appartient au flash ESP
-    // (PA9/PA10) jusqu a la fin du flash.
+    // BUILD RADIOGRAPHIE : pas de verdict PASS possible, uniquement mesures.
+    // 1) fronts electriques bruts sur PB15 (RO2) par interruption GPIO :
+    //    aucun conflit USART, verdict binaire sur la presence de signal.
+    // 2) capture du port PA3 a 115200 bauds pour identifier les 264 octets
+    //    deterministes (boot-log ROM ESP32-C3 suspecte).
+    bmsSimulator_.begin(nullptr);
     pinMode(BancPins::kExtDeRe, OUTPUT);
     digitalWrite(BancPins::kExtDeRe, LOW);
-    modbus_port_init(&extSimPort_, &gExtSimSerial, BancPins::kExtDeRe, BancSerial::kRs485ExtBaud);
-    modbus_port_begin(&extSimPort_);
-    gSimTxSerial.begin(BancSerial::kRs485ExtBaud);
-    modbus_port_set_tx_override(&extSimPort_, &gSimTxSerial);
-    bmsSimulator_.begin(&extSimPort_);
-    bmsSimulator_.setListenOnly(false);
+    gExtEdgeCount = 0;
+    attachInterrupt(digitalPinToInterrupt(pinNametoDigitalPin(BancPins::kExtUartRx)), onExtEdge, CHANGE);
+    gBmsSerial.begin(115200);
+    slaveCaptureLength_ = 0;
     // L id device est affiche des maintenant : l operateur peut imprimer
     // l etiquette meme si le test fonctionnel echoue ensuite.
     char flashedIdText[16];
@@ -779,10 +783,14 @@ private:
     // it listens on RS485_BMS, decodes 0x81..0x88 requests and answers
     // 0x51..0x58 with Modbus CRC through BenchBmsSimulator.
     bmsSimulator_.update();
-    // Compteur-temoin sur l ancien port PA3 (cote esclave/boot-log ESP).
-    while (modbus_port_available(&bmsPort_) > 0)
+    // Capture brute du port PA3 a 115200 (identification du flux esclave).
+    while (gBmsSerial.available() > 0)
     {
-      modbus_port_read(&bmsPort_);
+      const int raw = gBmsSerial.read();
+      if (raw >= 0 && slaveCaptureLength_ < sizeof(slaveCapture_))
+      {
+        slaveCapture_[slaveCaptureLength_++] = static_cast<uint8_t>(raw);
+      }
       extProbeBytes_++;
     }
 
@@ -826,6 +834,22 @@ private:
 
     if ((millis() - stateSinceMs_) > BancTimeouts::kBmsFirstRequestTimeoutMs)
     {
+      // Radiographie : consigne la capture esclave sur SD (hex + ASCII).
+      for (size_t offset = 0; offset < slaveCaptureLength_; offset += 12)
+      {
+        char hexLine[32];
+        char asciiLine[16];
+        size_t at = 0;
+        size_t ai = 0;
+        for (size_t i = offset; i < slaveCaptureLength_ && i < offset + 12; ++i)
+        {
+          at += snprintf(hexLine + at, sizeof(hexLine) - at, "%02X", slaveCapture_[i]);
+          asciiLine[ai++] = (slaveCapture_[i] >= 32 && slaveCapture_[i] < 127) ? static_cast<char>(slaveCapture_[i]) : '.';
+        }
+        asciiLine[ai] = 0;
+        logEvent("SLVRAW", hexLine, asciiLine);
+      }
+      detachInterrupt(digitalPinToInterrupt(pinNametoDigitalPin(BancPins::kExtUartRx)));
       uint8_t rejected[8] = {0};
       const size_t rejectedCount = bmsSimulator_.lastRejectedFrame(rejected, sizeof(rejected));
       char diagText[40];
@@ -842,8 +866,8 @@ private:
       {
         snprintf(diagText,
                  sizeof(diagText),
-                 "NO REQ EXT=%lu SLV=%lu",
-                 static_cast<unsigned long>(bmsSimulator_.totalBytesReceived()),
+                 "EDG=%lu SLV=%lu",
+                 static_cast<unsigned long>(gExtEdgeCount),
                  static_cast<unsigned long>(extProbeBytes_));
       }
       fail("E_BMS485", diagText);
@@ -1067,6 +1091,8 @@ private:
   bool ledOn_ = false;
   uint16_t lastLoggedBmsResponses_ = 0;
   uint32_t extProbeBytes_ = 0;
+  uint8_t slaveCapture_[96] = {0};
+  size_t slaveCaptureLength_ = 0;
 
   BenchPowerControl power_;
   BenchMeasurements measurements_;
