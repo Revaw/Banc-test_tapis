@@ -98,3 +98,26 @@ Via le moniteur serie STM32 :
 - [docs/esp32_c3_flashing.md](docs/esp32_c3_flashing.md)
 - [docs/pinout_stm32_mapping.md](docs/pinout_stm32_mapping.md)
 - [docs/roadmap_feature_par_feature.md](docs/roadmap_feature_par_feature.md)
+
+## Flasher le firmware du banc (mode DFU)
+
+Le STM32 se programme par USB en mode DFU (bootloader ROM, toujours
+accessible meme si l'application est plantee).
+
+Reperage physique des 3 boutons du module WeAct, de gauche a droite
+(la LED est tout a droite) :
+
+1. **RESET** (1er bouton)
+2. **BOOT0** (2eme bouton, celui du milieu)
+3. K1 utilisateur (3eme, non utilise par le banc)
+
+Procedure :
+
+1. brancher un cable USB-C **avec data** sur le port du module WeAct
+   (pas la prise du boitier, qui ne fait que l'alimentation)
+2. maintenir **BOOT0** -> appui bref sur **RESET** -> garder BOOT0 encore
+   ~0,5 s puis relacher ; l'ecran s'eteint et Windows detecte
+   "STM32 Bootloader"
+3. lancer `pio run -t upload` (upload_protocol `dfu`)
+4. le module redemarre tout seul sur l'application a la fin du flash
+   (sinon : appui bref sur RESET)
