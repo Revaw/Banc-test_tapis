@@ -50,7 +50,9 @@ HardwareSerial gBmsSerial(BancPins::kBmsUartRx, BancPins::kBmsUartTx);
 // BMS pour detecter un croisement des deux liaisons.
 HardwareSerial gExtProbeSerial(BancPins::kExtUartRx, BancPins::kExtUartTx);
 // TX logiciel du simulateur BMS : bit-bang sur le vrai net RS485_DI (PA4).
-SoftwareSerial gBmsSoftTx(BancPins::kBmsSoftTxDummyRx, BancPins::kBmsSoftTx);
+// rx == tx => mode half-duplex TX-seul : begin() ne demarre JAMAIS l ecoute
+// par interruption timer (on n en a pas besoin, la reception est sur USART2).
+SoftwareSerial gBmsSoftTx(BancPins::kBmsSoftTx, BancPins::kBmsSoftTx);
 
 /* Private constants ---------------------------------------------------------*/
 constexpr uint16_t kColorRed = 0xF800;
@@ -102,10 +104,8 @@ public:
     programmer_.setProgressCallback(&BenchAutoFlashApp::onFlashProgressThunk, this);
     programmer_.setStatusCallback(&BenchAutoFlashApp::onFlashStatusThunk, this);
     modbus_port_init(&bmsPort_, &gBmsSerial, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud);
-    gBmsSoftTx.begin(BancSerial::kRs485BmsBaud);
-    modbus_port_set_tx_override(&bmsPort_, &gBmsSoftTx);
-    // Le PASS reste acquis sur reception (critere sur) ; la reponse en TX
-    // logiciel est opportuniste et validee par l enchainement des polls.
+    // Le TX logiciel est initialise paresseusement a l entree du test BMS :
+    // le faire ici (avant WeAct03_Begin) bloquait le boot, ecran noir.
     bmsSimulator_.setListenOnly(false);
   }
 
@@ -748,6 +748,14 @@ private:
     digitalWrite(BancPins::kExtDeRe, LOW);
     gExtProbeSerial.begin(BancSerial::kRs485ExtBaud);
     extProbeBytes_ = 0;
+    // Init paresseuse du TX logiciel (horloges et ecran prets depuis longtemps).
+    static bool bmsSoftTxReady = false;
+    if (!bmsSoftTxReady)
+    {
+      gBmsSoftTx.begin(BancSerial::kRs485BmsBaud);
+      modbus_port_set_tx_override(&bmsPort_, &gBmsSoftTx);
+      bmsSoftTxReady = true;
+    }
     // L id device est affiche des maintenant : l operateur peut imprimer
     // l etiquette meme si le test fonctionnel echoue ensuite.
     char flashedIdText[16];
