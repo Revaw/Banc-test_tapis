@@ -830,7 +830,9 @@ private:
     // the measured rails that actually led to the verdict.
     const BenchMeasurementsSnapshot snapshot = measurements_.readSnapshot();
     logPowerSnapshot("PASS_SNAPSHOT", snapshot, millis() - stateSinceMs_, line1);
-    power_.setTestPowerEnabled(false);
+    // Board stays powered after PASS so the freshly flashed ESP32 can join
+    // the workshop WiFi and show up in the MQTT UI (label printing flow).
+    // Power is cut when the operator removes the board (handleWaitRemove).
     state_ = AutoState::WaitRemove;
     WeAct03_ShowMessage("PASS", kColorGreen, line1, line2);
     logEvent("PASS", line1, line2);

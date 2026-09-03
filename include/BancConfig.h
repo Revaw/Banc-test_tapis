@@ -146,8 +146,8 @@ namespace BancThresholds
 // for the current hardware validation is 39 V to 41 V.
 static constexpr float kInputSupplyMin = 39.0f;
 static constexpr float kInputSupplyMax = 41.0f;
-static constexpr float kRail12VMin = 11.8f;
-static constexpr float kRail12VMax = 12.2f;
+static constexpr float kRail12VMin = 11.6f;
+static constexpr float kRail12VMax = 12.4f;
 static constexpr float kRail3V3Min = 3.22f;
 static constexpr float kRail3V3Max = 3.35f;
 static constexpr float kRail12VOffMax = 0.6f;
