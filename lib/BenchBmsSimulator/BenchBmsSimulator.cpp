@@ -59,10 +59,30 @@ void BenchBmsSimulator::update()
     lastByteMs_ = nowMs;
   }
 
-  if (rxLength_ >= 8 && (millis() - lastByteMs_) >= kInterFrameGapMs)
+  // Decoupage par CRC glissant : les requetes Modbus du tapis font toujours
+  // 8 octets, et la boucle principale peut etre PLUS LENTE que la cadence
+  // des trames (l ecran est redessine a chaque passage, ~500 ms) : un
+  // critere de silence inter-trame n est donc jamais satisfait au moment du
+  // test. Le CRC fait foi, sans aucune dependance au timing.
+  while (rxLength_ >= 8)
   {
-    processBufferedFrame();
-    rxLength_ = 0;
+    if (modbus_frame_has_valid_crc(rxBuffer_, 8))
+    {
+      const size_t remaining = rxLength_;
+      rxLength_ = 8;
+      processBufferedFrame();
+      rxLength_ = remaining - 8;
+      memmove(rxBuffer_, rxBuffer_ + 8, rxLength_);
+    }
+    else
+    {
+      // Resynchronisation octet par octet ; on garde une trace du motif
+      // rejete pour le diagnostic.
+      lastRejectedLength_ = 8;
+      memcpy(lastRejected_, rxBuffer_, 8);
+      rxLength_ -= 1;
+      memmove(rxBuffer_, rxBuffer_ + 1, rxLength_);
+    }
   }
 }
 
