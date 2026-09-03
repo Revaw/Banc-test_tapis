@@ -76,6 +76,8 @@ bool BenchBmsSimulator::processBufferedFrame()
     return false;
   }
 
+  validFramesReceived_++;
+
   const uint8_t requestAddress = rxBuffer_[0];
   const uint8_t function = rxBuffer_[1];
   const uint16_t startRegister = static_cast<uint16_t>(rxBuffer_[2] << 8) | rxBuffer_[3];
@@ -141,6 +143,12 @@ bool BenchBmsSimulator::processBufferedFrame()
   }
 
   activity_.frameHandled = responseReady;
+  if (listenOnly_)
+  {
+    // Aucune emission : le DE/RE reste en reception, le bus n est jamais
+    // pilote par le banc. La reception seule suffit au verdict du test.
+    return responseReady;
+  }
   if (!responseReady || responseLength == 0)
   {
     return false;

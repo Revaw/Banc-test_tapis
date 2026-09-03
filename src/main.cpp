@@ -99,6 +99,7 @@ public:
     programmer_.setProgressCallback(&BenchAutoFlashApp::onFlashProgressThunk, this);
     programmer_.setStatusCallback(&BenchAutoFlashApp::onFlashStatusThunk, this);
     modbus_port_init(&bmsPort_, &gBmsSerial, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud);
+    bmsSimulator_.setListenOnly(true);
   }
 
   /**
@@ -798,12 +799,12 @@ private:
       lastLoggedBmsResponses_ = activity.successfulResponses;
     }
 
-    if (activity.successfulResponses >= BancTests::kRequiredBmsResponses)
+    if (bmsSimulator_.validFramesReceived() >= BancTests::kRequiredBmsResponses)
     {
       char line1[32];
       char line2[32];
       snprintf(line1, sizeof(line1), "REQ 0x%02X OK", activity.requestAddress);
-      snprintf(line2, sizeof(line2), "RESP 0x%02X #%u", activity.responseAddress, activity.successfulResponses);
+      snprintf(line2, sizeof(line2), "RX #%lu (ecoute seule)", static_cast<unsigned long>(bmsSimulator_.validFramesReceived()));
       logEvent("BMS", "PASS", line2);
       delay(kPassDisplayMs);
       pass(line1, line2);
@@ -828,7 +829,7 @@ private:
     {
       snprintf(line1, sizeof(line1), "WAIT 0x81..0x88");
     }
-    snprintf(line2, sizeof(line2), "TEST BMS %u/%u", activity.successfulResponses, BancTests::kRequiredBmsResponses);
+    snprintf(line2, sizeof(line2), "TEST BMS %lu/%u", static_cast<unsigned long>(bmsSimulator_.validFramesReceived()), BancTests::kRequiredBmsResponses);
     WeAct03_ShowMessage("BMS", kColorCyan, line1, line2);
   }
 

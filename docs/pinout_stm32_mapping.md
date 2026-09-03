@@ -32,9 +32,9 @@ Le mapping ci-dessous est base sur :
 | `DEBUG_RX` | `PA10` | `Serial` / UART partage | confirme | meme net que `ESP_RX` |
 | `ESP_TX` | `PA9` | UART partage | confirme | STM32 vers `RX0` ESP32-C3 |
 | `ESP_RX` | `PA10` | UART partage | confirme | STM32 depuis `TX0` ESP32-C3 |
-| `RS485_BMS_TX` | `PA4` | UART soft-map STM32 | confirme | net `RS485_DI` |
+| `RS485_BMS_TX` | `PA4` | AUCUNE fonction USART | INVALIDE | net `RS485_DI` ; PA4 n est pas un TX USART sur H743, le firmware utilise PA2 (non cable) et un mode ecoute seule |
 | `RS485_BMS_RX` | `PA3` | UART soft-map STM32 | confirme | net `RS485_RO` |
-| `RS485_EXT_TX` | `PD8` | UART soft-map STM32 | confirme | net `RS485_DI2` |
+| `RS485_EXT_TX` | `PD8` | USART3_TX | INVALIDE avec PB15 | net `RS485_DI2` ; PB15 est un RX USART1, paire incoherente, le firmware ecoute via USART1 (TX declare PB14 non cable) |
 | `RS485_EXT_RX` | `PB15` | UART soft-map STM32 | confirme | net `RS485_RO2` |
 | `RS485_BMS_DE_RE` | `PB0` | GPIO | confirme | direction transceiver BMS, net `RS485_RE_DE` |
 | `RS485_EXT_DE_RE` | `PB1` | GPIO | confirme | direction transceiver externe |

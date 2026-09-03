@@ -66,6 +66,18 @@ public:
     */
   uint32_t totalBytesReceived() const { return totalRxBytes_; }
 
+  /**
+    * @brief  Listen-only mode: decode and count frames, never transmit.
+    *         Required on the bench because the RS485 TX pins of the
+    *         schematic have no USART TX function (see BancConfig.h).
+    */
+  void setListenOnly(bool listenOnly) { listenOnly_ = listenOnly; }
+
+  /**
+    * @brief  Frames received with a valid Modbus CRC since begin().
+    */
+  uint32_t validFramesReceived() const { return validFramesReceived_; }
+
 private:
   /**
     * @brief  Minimal battery model exposed through Modbus holding registers.
@@ -125,6 +137,8 @@ private:
   SimulatedBattery batteries_[kMaxBatteries] = {};
   BenchBmsActivity activity_ = {};
   uint32_t totalRxBytes_ = 0;
+  uint32_t validFramesReceived_ = 0;
+  bool listenOnly_ = false;
   uint8_t rxBuffer_[kRxCapacity] = {0};
   size_t rxLength_ = 0;
   unsigned long lastByteMs_ = 0;
