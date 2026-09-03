@@ -27,6 +27,7 @@ void modbus_port_init(ModbusPort *port, HardwareSerial *serial, int de_re_pin, u
   port->serial = serial;
   port->deRePin = de_re_pin;
   port->baudRate = baud_rate;
+  port->txOverride = nullptr;
 }
 
 void modbus_port_begin(ModbusPort *port)
@@ -61,6 +62,15 @@ void modbus_port_enable_receive(ModbusPort *port)
   digitalWrite(port->deRePin, !BancLevels::kRs485TransmitActiveLevel);
 }
 
+void modbus_port_set_tx_override(ModbusPort *port, Stream *txStream)
+{
+  if (port == nullptr)
+  {
+    return;
+  }
+  port->txOverride = txStream;
+}
+
 size_t modbus_port_write(ModbusPort *port, const uint8_t *data, size_t length)
 {
   if (port == nullptr || port->serial == nullptr || data == nullptr || length == 0)
@@ -69,8 +79,21 @@ size_t modbus_port_write(ModbusPort *port, const uint8_t *data, size_t length)
   }
 
   modbus_port_enable_transmit(port);
-  const size_t written = port->serial->write(data, length);
-  port->serial->flush();
+  size_t written = 0;
+  if (port->txOverride != nullptr)
+  {
+    written = port->txOverride->write(data, length);
+    port->txOverride->flush();
+    // Garde-fou : attend la duree theorique de la trame (10 bits/octet) avant
+    // de relacher le DE/RE, au cas ou flush() ne bloque pas jusqu au dernier bit.
+    const unsigned long frameMs = (static_cast<unsigned long>(length) * 10UL * 1000UL) / port->baudRate;
+    delay(frameMs + 2UL);
+  }
+  else
+  {
+    written = port->serial->write(data, length);
+    port->serial->flush();
+  }
   modbus_port_enable_receive(port);
   return written;
 }

@@ -52,6 +52,12 @@ static constexpr PinName kEspUartRx = PA_10;
 // le TX materiel de l USART2 est PA2 (libre et non cable). Le banc n emet
 // jamais sur ce bus (ecoute seule), PA2 ne sert qu a initialiser l USART.
 static constexpr PinName kBmsUartTx = PA_2;
+// TX logiciel (bit-bang SoftwareSerial) sur le vrai net RS485_DI du schema :
+// PA4 reste utilisable en GPIO, seule sa fonction USART manque.
+static constexpr int kBmsSoftTx = PA4;
+// Pin RX factice pour le constructeur SoftwareSerial (jamais en ecoute) :
+// PD8 est libre depuis le re-mappage de la sonde EXT.
+static constexpr int kBmsSoftTxDummyRx = PD8;
 static constexpr PinName kBmsUartRx = PA_3;
 // PD8 (RS485_DI2) est un TX USART3 alors que PB15 (RS485_RO2) est un RX
 // USART1 : paire invalide. La sonde EXT ecoute en USART1 (PB15) avec un TX

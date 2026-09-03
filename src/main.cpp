@@ -12,6 +12,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include <Arduino.h>
+#include <SoftwareSerial.h>
 #include <cstdio>
 #include <cstring>
 
@@ -48,6 +49,8 @@ HardwareSerial gBmsSerial(BancPins::kBmsUartRx, BancPins::kBmsUartTx);
 // Sonde de diagnostic : ecoute passive du second port RS485 pendant le test
 // BMS pour detecter un croisement des deux liaisons.
 HardwareSerial gExtProbeSerial(BancPins::kExtUartRx, BancPins::kExtUartTx);
+// TX logiciel du simulateur BMS : bit-bang sur le vrai net RS485_DI (PA4).
+SoftwareSerial gBmsSoftTx(BancPins::kBmsSoftTxDummyRx, BancPins::kBmsSoftTx);
 
 /* Private constants ---------------------------------------------------------*/
 constexpr uint16_t kColorRed = 0xF800;
@@ -99,7 +102,11 @@ public:
     programmer_.setProgressCallback(&BenchAutoFlashApp::onFlashProgressThunk, this);
     programmer_.setStatusCallback(&BenchAutoFlashApp::onFlashStatusThunk, this);
     modbus_port_init(&bmsPort_, &gBmsSerial, BancPins::kBmsDeRe, BancSerial::kRs485BmsBaud);
-    bmsSimulator_.setListenOnly(true);
+    gBmsSoftTx.begin(BancSerial::kRs485BmsBaud);
+    modbus_port_set_tx_override(&bmsPort_, &gBmsSoftTx);
+    // Le PASS reste acquis sur reception (critere sur) ; la reponse en TX
+    // logiciel est opportuniste et validee par l enchainement des polls.
+    bmsSimulator_.setListenOnly(false);
   }
 
   /**

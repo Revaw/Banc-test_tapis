@@ -46,6 +46,9 @@ struct ModbusPort
   HardwareSerial *serial;
   int deRePin;
   uint32_t baudRate;
+  // Emetteur alternatif (ex: SoftwareSerial) quand le pin TX cable n a pas
+  // de fonction USART. La reception reste sur `serial`.
+  Stream *txOverride;
 };
 
 /* Exported functions --------------------------------------------------------*/
@@ -63,6 +66,11 @@ void modbus_port_init(ModbusPort *port, HardwareSerial *serial, int de_re_pin, u
   * @brief  Initialize GPIO/UART resources for a ModbusPort.
   */
 void modbus_port_begin(ModbusPort *port);
+
+/**
+  * @brief  Route transmissions through an alternate stream (soft TX).
+  */
+void modbus_port_set_tx_override(ModbusPort *port, Stream *txStream);
 
 /**
   * @brief  Enable RS485 transmit direction.
