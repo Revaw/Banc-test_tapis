@@ -78,6 +78,12 @@ public:
     */
   uint32_t validFramesReceived() const { return validFramesReceived_; }
 
+  /**
+    * @brief  Copy of the most recent buffered frame that failed the CRC
+    *         check (diagnostic). Returns the number of bytes copied.
+    */
+  size_t lastRejectedFrame(uint8_t *out, size_t capacity) const;
+
 private:
   /**
     * @brief  Minimal battery model exposed through Modbus holding registers.
@@ -139,6 +145,8 @@ private:
   uint32_t totalRxBytes_ = 0;
   uint32_t validFramesReceived_ = 0;
   bool listenOnly_ = false;
+  uint8_t lastRejected_[12] = {0};
+  size_t lastRejectedLength_ = 0;
   uint8_t rxBuffer_[kRxCapacity] = {0};
   size_t rxLength_ = 0;
   unsigned long lastByteMs_ = 0;

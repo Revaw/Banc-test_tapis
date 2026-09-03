@@ -53,6 +53,13 @@ void BenchBmsSimulator::update()
   }
 }
 
+size_t BenchBmsSimulator::lastRejectedFrame(uint8_t *out, size_t capacity) const
+{
+  const size_t count = lastRejectedLength_ < capacity ? lastRejectedLength_ : capacity;
+  memcpy(out, lastRejected_, count);
+  return count;
+}
+
 const BenchBmsActivity &BenchBmsSimulator::activity() const
 {
   return activity_;
@@ -73,6 +80,8 @@ bool BenchBmsSimulator::processBufferedFrame()
 
   if (!modbus_frame_has_valid_crc(rxBuffer_, rxLength_))
   {
+    lastRejectedLength_ = rxLength_ < sizeof(lastRejected_) ? rxLength_ : sizeof(lastRejected_);
+    memcpy(lastRejected_, rxBuffer_, lastRejectedLength_);
     return false;
   }
 

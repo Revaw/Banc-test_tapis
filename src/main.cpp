@@ -828,12 +828,26 @@ private:
 
     if ((millis() - stateSinceMs_) > BancTimeouts::kBmsFirstRequestTimeoutMs)
     {
+      uint8_t rejected[8] = {0};
+      const size_t rejectedCount = bmsSimulator_.lastRejectedFrame(rejected, sizeof(rejected));
       char diagText[40];
-      snprintf(diagText,
-               sizeof(diagText),
-               "NO REQ BMS=%lu EXT=%lu",
-               static_cast<unsigned long>(bmsSimulator_.totalBytesReceived()),
-               static_cast<unsigned long>(extProbeBytes_));
+      if (rejectedCount > 0)
+      {
+        // Dump hex de la derniere trame rejetee : la cle du diagnostic.
+        size_t at = 0;
+        for (size_t i = 0; i < rejectedCount && at + 2 < sizeof(diagText); ++i)
+        {
+          at += snprintf(diagText + at, sizeof(diagText) - at, "%02X", rejected[i]);
+        }
+      }
+      else
+      {
+        snprintf(diagText,
+                 sizeof(diagText),
+                 "NO REQ BMS=%lu EXT=%lu",
+                 static_cast<unsigned long>(bmsSimulator_.totalBytesReceived()),
+                 static_cast<unsigned long>(extProbeBytes_));
+      }
       fail("E_BMS485", diagText);
       return;
     }
