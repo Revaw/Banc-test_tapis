@@ -95,3 +95,7 @@ Sequence complete pour une carte : environ 20 s de l insertion au PASS.
 - 7 trames CRC valides recues au moment du verdict
 - le meme log montre le banc attraper un vrai defaut sur une autre
   insertion : FAIL E_3V3 a 3,12 V (sous le plancher 3,22 V)
+- la polarisation fail-safe des bus RS485 : l ingenieur indique que le bus
+  est polarise cote tapis, mais le tracage du schema ne montre que les
+  terminaisons 120R et des TVS (a reconfirmer avec lui ; sans incidence sur
+  le test actuel, qui passe)
