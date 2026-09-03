@@ -741,35 +741,12 @@ private:
       return;
     }
 
-    state_ = AutoState::TestBms;
-    stateSinceMs_ = millis();
-    lastLoggedBmsResponses_ = bmsSimulator_.activity().successfulResponses;
-    extProbeBytes_ = 0;
-    // BUILD RADIOGRAPHIE : pas de verdict PASS possible, uniquement mesures.
-    // 1) fronts electriques bruts sur PB15 (RO2) par interruption GPIO :
-    //    aucun conflit USART, verdict binaire sur la presence de signal.
-    // 2) capture du port PA3 a 115200 bauds pour identifier les 264 octets
-    //    deterministes (boot-log ROM ESP32-C3 suspecte).
-    bmsSimulator_.begin(nullptr);
-    pinMode(BancPins::kExtDeRe, OUTPUT);
-    digitalWrite(BancPins::kExtDeRe, LOW);
-    gExtEdgeCount = 0;
-    attachInterrupt(digitalPinToInterrupt(pinNametoDigitalPin(BancPins::kExtUartRx)), onExtEdge, CHANGE);
-    gBmsSerial.begin(115200);
-    slaveCaptureLength_ = 0;
-    // L id device est affiche des maintenant : l operateur peut imprimer
-    // l etiquette meme si le test fonctionnel echoue ensuite.
-    char flashedIdText[16];
-    if (programmer_.lastDeviceIdText(flashedIdText, sizeof(flashedIdText)))
-    {
-      WeAct03_ShowMessage("FLASHE OK", kColorGreen, flashedIdText, "TEST BMS...");
-      logEvent("BMS", "START", flashedIdText);
-    }
-    else
-    {
-      WeAct03_ShowMessage("BMS", kColorCyan, "FLASH OK", "WAIT REQUEST");
-      logEvent("BMS", "START", "WAIT 0x81..0x88");
-    }
+    // Test BMS RS485 DESACTIVE : les liaisons RS485 du banc sont hors
+    // service materiellement (voir docs/RAPPORT_RS485_BANC_2026-09-03.md).
+    // Une fois le PCB corrige, retablir ici l etat TestBms.
+    logEvent("BMS", "SKIPPED", "RS485 HW A CORRIGER");
+    delay(kPassDisplayMs);
+    pass("FLASH OK", "APP RESET SENT");
   }
 
   /**
