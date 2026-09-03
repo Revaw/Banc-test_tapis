@@ -95,6 +95,15 @@ public:
   bool sync();
 
   /**
+    * @brief  Device id of the last flashed ESP32-C3, formatted exactly like
+    *         the tapis firmware DeviceIdentity (and thus the MQTT UI).
+    * @note   The firmware id drops MAC byte 3 and prints a literal "00"
+    *         instead (quirk kept on purpose so labels always match the UI).
+    * @return true when a MAC was captured during the last flash.
+    */
+  bool lastDeviceIdText(char *out, size_t outLen) const;
+
+  /**
     * @brief  Validate SD firmware file and write it to ESP32-C3 flash.
     */
   EspProgramResult programFirmwareFromSd(const char *path);
@@ -120,6 +129,10 @@ private:
   void releaseProgrammerSerial();
   esp_loader_error_t connectLoader();
   esp_loader_error_t increaseTransmissionRate(uint32_t baudRate);
+
+  /* MAC captured right after loader connect, before flashing. */
+  uint8_t lastMac_[6] = {0};
+  bool lastMacValid_ = false;
   EspProgramResult validateMergedFirmwareImage(const char *path, uint32_t imageSize);
   EspProgramResult readDeflateHeader(const char *path,
                                      uint32_t fileSize,
