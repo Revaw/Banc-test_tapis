@@ -41,6 +41,17 @@ Sequence complete pour une carte : environ 20 s de l insertion au PASS.
 - echec du reset -> FAIL E_BOOT
 
 ### 6. Test fonctionnel RS485 / BMS (valide en reel le 03/09)
+
+Pourquoi ce test : en production, le tapis est le maitre de la liaison
+batterie - il interroge le BMS toutes les secondes, et le firmware
+s interdit de chauffer sans cette communication. C est l interface la
+plus critique de la carte. Le banc n ayant pas de batterie, il en joue
+le role : quand le tapis fraichement flashe demande si une batterie est
+presente, le banc repond comme un vrai BMS. Un seul echange valide a la
+fois que le firmware s execute, que l emission RS485 de la carte
+fonctionne, et que sa reception fonctionne aussi (preuve : apres la
+reponse du banc, le tapis enchaine une lecture de mesures). En clair :
+la carte saura parler a une vraie batterie chez un client.
 - le banc joue le role du BMS sur la ligne batterie (PA3=RO, PA2=DI,
   PB0=RE/DE, 9600 bauds 8N1)
 - le firmware tapis fraichement flashe emet ses requetes Modbus de
