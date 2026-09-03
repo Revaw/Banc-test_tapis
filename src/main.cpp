@@ -733,7 +733,7 @@ private:
     state_ = AutoState::TestBms;
     stateSinceMs_ = millis();
     lastLoggedBmsResponses_ = bmsSimulator_.activity().successfulResponses;
-    WeAct03_ShowStatus("BMS", kColorCyan, "FLASH OK", "WAIT REQUEST", 0);
+    WeAct03_ShowMessage("BMS", kColorCyan, "FLASH OK", "WAIT REQUEST");
     logEvent("BMS", "START", "WAIT 0x81..0x88");
   }
 
@@ -797,7 +797,7 @@ private:
     char line2[32];
     snprintf(line1, sizeof(line1), "WAIT 0x81..0x88");
     snprintf(line2, sizeof(line2), "OK %u/%u", activity.successfulResponses, BancTests::kRequiredBmsResponses);
-    WeAct03_ShowStatus("BMS", kColorCyan, line1, line2, 0);
+    WeAct03_ShowMessage("BMS", kColorCyan, line1, line2);
   }
 
   /**
@@ -834,8 +834,18 @@ private:
     // the workshop WiFi and show up in the MQTT UI (label printing flow).
     // Power is cut when the operator removes the board (handleWaitRemove).
     state_ = AutoState::WaitRemove;
-    WeAct03_ShowMessage("PASS", kColorGreen, line1, line2);
-    logEvent("PASS", line1, line2);
+    char deviceIdText[16];
+    if (programmer_.lastDeviceIdText(deviceIdText, sizeof(deviceIdText)))
+    {
+      // Ecran final : l id exact vu dans l UI MQTT (= texte de l etiquette).
+      WeAct03_ShowMessage("PASS", kColorGreen, deviceIdText, "ETIQUETTE PUIS RETIRER");
+      logEvent("PASS", deviceIdText, line2);
+    }
+    else
+    {
+      WeAct03_ShowMessage("PASS", kColorGreen, line1, line2);
+      logEvent("PASS", line1, line2);
+    }
   }
 
   /**

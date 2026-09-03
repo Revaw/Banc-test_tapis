@@ -504,6 +504,15 @@ EspProgramResult Esp32Programmer::flashFromFileAtBaud(const char *path, uint32_t
     reportStatus(BancOptions::kUseEspFlasherStub ? "STUB" : "ROM", "connected");
     reportProgress(6);
 
+    lastMacValid_ = false;
+    if (esp_loader_read_mac(&loader_, lastMac_) == ESP_LOADER_SUCCESS)
+    {
+      lastMacValid_ = true;
+      char deviceIdText[16];
+      lastDeviceIdText(deviceIdText, sizeof(deviceIdText));
+      reportStatus("MAC", deviceIdText);
+    }
+
     const esp_loader_error_t baudResult = increaseTransmissionRate(baudRate);
     if (baudResult != ESP_LOADER_SUCCESS)
     {
@@ -712,6 +721,15 @@ EspProgramResult Esp32Programmer::flashDeflateFromFileAtBaud(const char *path,
 
     reportStatus(BancOptions::kUseEspFlasherStub ? "STUB" : "ROM", "connected");
     reportProgress(6);
+
+    lastMacValid_ = false;
+    if (esp_loader_read_mac(&loader_, lastMac_) == ESP_LOADER_SUCCESS)
+    {
+      lastMacValid_ = true;
+      char deviceIdText[16];
+      lastDeviceIdText(deviceIdText, sizeof(deviceIdText));
+      reportStatus("MAC", deviceIdText);
+    }
 
     const esp_loader_error_t baudResult = increaseTransmissionRate(baudRate);
     if (baudResult != ESP_LOADER_SUCCESS)
@@ -934,6 +952,30 @@ void Esp32Programmer::reportStatus(const char *stage, const char *detail)
 void Esp32Programmer::setLastError(const char *text)
 {
   lastErrorText_ = text ? text : "";
+}
+
+bool Esp32Programmer::lastDeviceIdText(char *out, size_t outLen) const
+{
+  if (out == nullptr || outLen == 0)
+  {
+    return false;
+  }
+  out[0] = 0;
+  if (!lastMacValid_)
+  {
+    return false;
+  }
+  // Reproduit DeviceIdentity du firmware tapis : id = mac[5] mac[4] 00
+  // mac[2] mac[1] mac[0] (l octet 3 est perdu, remplace par un 00 litteral).
+  snprintf(out,
+           outLen,
+           "%02X%02X00%02X%02X%02X",
+           lastMac_[5],
+           lastMac_[4],
+           lastMac_[2],
+           lastMac_[1],
+           lastMac_[0]);
+  return true;
 }
 
 const char *Esp32Programmer::lastErrorText() const
