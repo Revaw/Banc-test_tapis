@@ -741,12 +741,24 @@ private:
       return;
     }
 
-    // Test BMS RS485 DESACTIVE : les liaisons RS485 du banc sont hors
-    // service materiellement (voir docs/RAPPORT_RS485_BANC_2026-09-03.md).
-    // Une fois le PCB corrige, retablir ici l etat TestBms.
-    logEvent("BMS", "SKIPPED", "RS485 HW A CORRIGER");
-    delay(kPassDisplayMs);
-    pass("FLASH OK", "APP RESET SENT");
+    // Test BMS sur la vraie ligne batterie (info ingenieur) : RO=PA3,
+    // DI=PA2 (et non PA4), RE/DE=PB0 -> paire USART2 materielle complete.
+    state_ = AutoState::TestBms;
+    stateSinceMs_ = millis();
+    bmsSimulator_.begin(&bmsPort_);
+    bmsSimulator_.setListenOnly(false);
+    lastLoggedBmsResponses_ = 0;
+    char flashedIdText[16];
+    if (programmer_.lastDeviceIdText(flashedIdText, sizeof(flashedIdText)))
+    {
+      WeAct03_ShowMessage("FLASHE OK", kColorGreen, flashedIdText, "TEST BMS...");
+      logEvent("BMS", "START", flashedIdText);
+    }
+    else
+    {
+      WeAct03_ShowMessage("BMS", kColorCyan, "FLASH OK", "WAIT REQUEST");
+      logEvent("BMS", "START", "WAIT 0x81..0x88");
+    }
   }
 
   /**
@@ -760,16 +772,6 @@ private:
     // it listens on RS485_BMS, decodes 0x81..0x88 requests and answers
     // 0x51..0x58 with Modbus CRC through BenchBmsSimulator.
     bmsSimulator_.update();
-    // Capture brute du port PA3 a 115200 (identification du flux esclave).
-    while (gBmsSerial.available() > 0)
-    {
-      const int raw = gBmsSerial.read();
-      if (raw >= 0 && slaveCaptureLength_ < sizeof(slaveCapture_))
-      {
-        slaveCapture_[slaveCaptureLength_++] = static_cast<uint8_t>(raw);
-      }
-      extProbeBytes_++;
-    }
 
     if (!measurements_.isCardPresent())
     {
@@ -811,22 +813,21 @@ private:
 
     if ((millis() - stateSinceMs_) > BancTimeouts::kBmsFirstRequestTimeoutMs)
     {
-      // Radiographie : consigne la capture esclave sur SD (hex + ASCII).
-      for (size_t offset = 0; offset < slaveCaptureLength_; offset += 12)
+      // Journal des 32 premiers octets recus, avec espacement en ms :
+      // permet de comprendre pourquoi le decoupage de trames echoue.
+      uint8_t rawBytes[32];
+      uint16_t rawDeltas[32];
+      const size_t rawCount = bmsSimulator_.firstBytes(rawBytes, rawDeltas, 32);
+      for (size_t offset = 0; offset < rawCount; offset += 4)
       {
-        char hexLine[32];
-        char asciiLine[16];
+        char timingLine[48];
         size_t at = 0;
-        size_t ai = 0;
-        for (size_t i = offset; i < slaveCaptureLength_ && i < offset + 12; ++i)
+        for (size_t i = offset; i < rawCount && i < offset + 4; ++i)
         {
-          at += snprintf(hexLine + at, sizeof(hexLine) - at, "%02X", slaveCapture_[i]);
-          asciiLine[ai++] = (slaveCapture_[i] >= 32 && slaveCapture_[i] < 127) ? static_cast<char>(slaveCapture_[i]) : '.';
+          at += snprintf(timingLine + at, sizeof(timingLine) - at, "%02X+%u ", rawBytes[i], rawDeltas[i]);
         }
-        asciiLine[ai] = 0;
-        logEvent("SLVRAW", hexLine, asciiLine);
+        logEvent("RAWTIME", timingLine);
       }
-      detachInterrupt(digitalPinToInterrupt(pinNametoDigitalPin(BancPins::kExtUartRx)));
       uint8_t rejected[8] = {0};
       const size_t rejectedCount = bmsSimulator_.lastRejectedFrame(rejected, sizeof(rejected));
       char diagText[40];
@@ -843,9 +844,8 @@ private:
       {
         snprintf(diagText,
                  sizeof(diagText),
-                 "EDG=%lu SLV=%lu",
-                 static_cast<unsigned long>(gExtEdgeCount),
-                 static_cast<unsigned long>(extProbeBytes_));
+                 "NO REQ BMS=%lu",
+                 static_cast<unsigned long>(bmsSimulator_.totalBytesReceived()));
       }
       fail("E_BMS485", diagText);
       return;

@@ -14,6 +14,10 @@ void BenchBmsSimulator::begin(ModbusPort *port)
   port_ = port;
   rxLength_ = 0;
   lastByteMs_ = 0;
+  firstCount_ = 0;
+  prevByteMs_ = 0;
+  totalRxBytes_ = 0;
+  validFramesReceived_ = 0;
   activity_ = {};
   initializeBatteries();
 }
@@ -43,7 +47,16 @@ void BenchBmsSimulator::update()
     }
 
     totalRxBytes_++;
-    lastByteMs_ = millis();
+    const unsigned long nowMs = millis();
+    if (firstCount_ < (sizeof(firstBytes_) / sizeof(firstBytes_[0])))
+    {
+      firstBytes_[firstCount_] = static_cast<uint8_t>(raw);
+      const unsigned long delta = (prevByteMs_ == 0) ? 0 : (nowMs - prevByteMs_);
+      firstDeltasMs_[firstCount_] = delta > 65535UL ? 65535U : static_cast<uint16_t>(delta);
+      firstCount_++;
+    }
+    prevByteMs_ = nowMs;
+    lastByteMs_ = nowMs;
   }
 
   if (rxLength_ >= 8 && (millis() - lastByteMs_) >= kInterFrameGapMs)
@@ -51,6 +64,14 @@ void BenchBmsSimulator::update()
     processBufferedFrame();
     rxLength_ = 0;
   }
+}
+
+size_t BenchBmsSimulator::firstBytes(uint8_t *bytes, uint16_t *deltasMs, size_t capacity) const
+{
+  const size_t count = firstCount_ < capacity ? firstCount_ : capacity;
+  memcpy(bytes, firstBytes_, count);
+  memcpy(deltasMs, firstDeltasMs_, count * sizeof(uint16_t));
+  return count;
 }
 
 size_t BenchBmsSimulator::lastRejectedFrame(uint8_t *out, size_t capacity) const

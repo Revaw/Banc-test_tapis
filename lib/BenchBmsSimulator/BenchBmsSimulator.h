@@ -84,6 +84,12 @@ public:
     */
   size_t lastRejectedFrame(uint8_t *out, size_t capacity) const;
 
+  /**
+    * @brief  First received bytes with their inter-byte spacing in ms
+    *         (frame-assembly diagnostic). Returns bytes copied.
+    */
+  size_t firstBytes(uint8_t *bytes, uint16_t *deltasMs, size_t capacity) const;
+
 private:
   /**
     * @brief  Minimal battery model exposed through Modbus holding registers.
@@ -147,6 +153,10 @@ private:
   bool listenOnly_ = false;
   uint8_t lastRejected_[12] = {0};
   size_t lastRejectedLength_ = 0;
+  uint8_t firstBytes_[32] = {0};
+  uint16_t firstDeltasMs_[32] = {0};
+  size_t firstCount_ = 0;
+  unsigned long prevByteMs_ = 0;
   uint8_t rxBuffer_[kRxCapacity] = {0};
   size_t rxLength_ = 0;
   unsigned long lastByteMs_ = 0;
