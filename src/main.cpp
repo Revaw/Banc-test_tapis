@@ -804,7 +804,7 @@ private:
       char line1[32];
       char line2[32];
       snprintf(line1, sizeof(line1), "REQ 0x%02X OK", activity.requestAddress);
-      snprintf(line2, sizeof(line2), "RX #%lu (ecoute seule)", static_cast<unsigned long>(bmsSimulator_.validFramesReceived()));
+      snprintf(line2, sizeof(line2), "RX #%lu", static_cast<unsigned long>(bmsSimulator_.validFramesReceived()));
       logEvent("BMS", "PASS", line2);
       delay(kPassDisplayMs);
       pass(line1, line2);

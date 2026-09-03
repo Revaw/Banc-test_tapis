@@ -82,3 +82,16 @@ Sequence complete pour une carte : environ 20 s de l insertion au PASS.
 - le bus RS485 esclave/externe de la carte (U9, RJ4) : ports PD8/PD9/PB1
   cables et valides au schema, test a ecrire si besoin
 - le retour POWER_42V_GOOD (absent du schema, traite comme optionnel)
+
+## Mesures du dernier run reel (bench_log du 03/09/2026, carte 206900EABF8C)
+
+- duree totale insertion -> PASS : ~22 s
+- rails valides : 12 V = 11,91 V puis 12,00 V au PASS ; 3,3 V = 3,26 V
+- flash : image compressee 636 261 o (deflate 3 Mbauds), MD5 verifie, ~17 s
+- MAC lue pendant le flash : 206900EABF8C (= id UI = etiquette)
+- test BMS : PASS en 0,7 s, dialogue bidirectionnel prouve :
+  REQ 0x81 -> RESP 0x51 du banc, puis le tapis enchaine une lecture de
+  metriques (FUNC 0x03, REG 0x006B, N=9) - il a detecte la batterie simulee
+- 7 trames CRC valides recues au moment du verdict
+- le meme log montre le banc attraper un vrai defaut sur une autre
+  insertion : FAIL E_3V3 a 3,12 V (sous le plancher 3,22 V)
