@@ -733,8 +733,19 @@ private:
     state_ = AutoState::TestBms;
     stateSinceMs_ = millis();
     lastLoggedBmsResponses_ = bmsSimulator_.activity().successfulResponses;
-    WeAct03_ShowMessage("BMS", kColorCyan, "FLASH OK", "WAIT REQUEST");
-    logEvent("BMS", "START", "WAIT 0x81..0x88");
+    // L id device est affiche des maintenant : l operateur peut imprimer
+    // l etiquette meme si le test fonctionnel echoue ensuite.
+    char flashedIdText[16];
+    if (programmer_.lastDeviceIdText(flashedIdText, sizeof(flashedIdText)))
+    {
+      WeAct03_ShowMessage("FLASHE OK", kColorGreen, flashedIdText, "TEST BMS...");
+      logEvent("BMS", "START", flashedIdText);
+    }
+    else
+    {
+      WeAct03_ShowMessage("BMS", kColorCyan, "FLASH OK", "WAIT REQUEST");
+      logEvent("BMS", "START", "WAIT 0x81..0x88");
+    }
   }
 
   /**
@@ -860,7 +871,15 @@ private:
     logPowerSnapshot("FAIL_SNAPSHOT", snapshot, millis() - stateSinceMs_, code);
     power_.setTestPowerEnabled(false);
     state_ = AutoState::WaitRemove;
-    WeAct03_ShowMessage("FAIL", kColorRed, code, detail != nullptr ? detail : "");
+    char failIdText[16];
+    if (programmer_.lastDeviceIdText(failIdText, sizeof(failIdText)))
+    {
+      WeAct03_ShowMessage("FAIL", kColorRed, code, failIdText);
+    }
+    else
+    {
+      WeAct03_ShowMessage("FAIL", kColorRed, code, detail != nullptr ? detail : "");
+    }
     logEvent("FAIL", code, detail);
   }
 
