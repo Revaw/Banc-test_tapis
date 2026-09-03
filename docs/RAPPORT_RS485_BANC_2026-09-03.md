@@ -44,12 +44,17 @@ PD8/PD9/PB1).
 
 ## Points encore ouverts
 
-1. **Mystere du decoupage de trames** : lors des essais, le port PA3
-   recevait ~264 octets par fenetre de 15 s sans qu aucune trame de 8 octets
-   ne soit jamais assemblee (ni validee ni rejetee au CRC), et une capture a
-   115200 bauds ne montrait que des 0x00. A re-tester avec le build corrige :
-   en cas d echec, le log `RAWTIME` (32 premiers octets + espacement en ms)
-   tranchera entre probleme de timing, de polarite A/B ou de niveau DE/RE.
+1. **Mystere du decoupage de trames : RESOLU et test VALIDE en reel le 03/09.**
+   Le log RAWTIME a montre des trames parfaites (81 03 00 38 00 01 1A 07,
+   CRC valide, 8 octets d un bloc toutes les 533 ms). La cause : la boucle
+   principale du banc redessine l ecran a chaque passage (~500 ms), pile la
+   cadence des trames - le critere de silence inter-trame de 6 ms n etait
+   jamais satisfait au moment du test (des octets frais arrivaient a chaque
+   passage). Correctif : decoupage par CRC glissant sur 8 octets, sans
+   aucune dependance au timing. Premier PASS reel avec dialogue Modbus
+   bidirectionnel obtenu immediatement apres. Quant aux 0x00 de la capture
+   115200 : c est la signature attendue d un flux 9600 lu a 115200 (les
+   periodes basses des trames deviennent des rafales de zeros).
 2. **Polarisation fail-safe** : l ingenieur indique que le bus est polarise
    cote tapis, mais le tracage de la feuille P1 ne montre que les
    terminaisons 120R (R30 bus batterie, R22 bus esclave) et des TVS (D5/D6) -
