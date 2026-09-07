@@ -106,7 +106,10 @@ la carte saura parler a une vraie batterie chez un client.
 - 7 trames CRC valides recues au moment du verdict
 - le meme log montre le banc attraper un vrai defaut sur une autre
   insertion : FAIL E_3V3 a 3,12 V (sous le plancher 3,22 V)
-- la polarisation fail-safe des bus RS485 : l ingenieur indique que le bus
-  est polarise cote tapis, mais le tracage du schema ne montre que les
-  terminaisons 120R et des TVS (a reconfirmer avec lui ; sans incidence sur
-  le test actuel, qui passe)
+- polarisation fail-safe des bus RS485 : RESOLU par la netlist generee
+  (docs/NETLIST.md du repo Tapis_chauffant) - elle existe cote carte :
+  R29/R28 10k (bus batterie, A->3V3 / B->GND) et R21/R20 10k (bus
+  esclave). Nuance pour une future rev : 10k face a une double
+  terminaison 120R donne ~10 mV de differentiel au repos, sous le seuil
+  RS485 de 200 mV - polarisation presente mais faible (sans incidence
+  sur le test, qui passe)
