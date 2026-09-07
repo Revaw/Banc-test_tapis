@@ -6,3 +6,7 @@
 *.log
 *.tmp
 
+
+# Config Claude par dev
+.claude/settings.local.json
+CLAUDE.local.md
