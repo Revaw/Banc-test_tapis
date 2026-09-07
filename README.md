@@ -96,7 +96,7 @@ Via le moniteur serie STM32 :
 - [docs/README.md](docs/README.md)
 - [docs/architecture_banc_test.md](docs/architecture_banc_test.md)
 - [docs/esp32_c3_flashing.md](docs/esp32_c3_flashing.md)
-- [docs/pinout_stm32_mapping.md](docs/pinout_stm32_mapping.md)
+- [docs/archives/pinout_stm32_mapping.md](docs/archives/pinout_stm32_mapping.md) (archive - ancien pinout manuel, remplace par `netlist/NETLIST.md`)
 - [docs/roadmap_feature_par_feature.md](docs/roadmap_feature_par_feature.md)
 
 ## Flasher le firmware du banc (mode DFU)

@@ -107,7 +107,7 @@ la carte saura parler a une vraie batterie chez un client.
 - le meme log montre le banc attraper un vrai defaut sur une autre
   insertion : FAIL E_3V3 a 3,12 V (sous le plancher 3,22 V)
 - polarisation fail-safe des bus RS485 : RESOLU par la netlist generee
-  (docs/NETLIST.md du repo Tapis_chauffant) - elle existe cote carte :
+  (`netlist/NETLIST.md`, ce repo) - elle existe cote carte :
   R29/R28 10k (bus batterie, A->3V3 / B->GND) et R21/R20 10k (bus
   esclave). Nuance pour une future rev : 10k face a une double
   terminaison 120R donne ~10 mV de differentiel au repos, sous le seuil
